@@ -1,0 +1,2 @@
+relayna @ https://github.com/Relayna/relayna-sdk/archive/10e431c06b841a5cad55318258572b5fdf6e3149.tar.gz
+relayna-spooltail @ git+https://github.com/Relayna/relayna-spooltail.git@97c49a2e9322869306e22d7313ca4461620f7bf6#subdirectory=python

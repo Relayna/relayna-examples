@@ -1,0 +1,22 @@
+name: Examples
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m compileall -q submit_task.py worker
+      - run: python submit_task.py --help
+      - run: docker build -t relayna-text-agent:verify worker
+      - name: Run the Cell workload's input and output contract
+        run: |
+          printf '%s\n' '{"text":"Relayna makes work visible"}' |
+            docker run --rm -i --network none relayna-text-agent:verify /opt/relayna-cell/task |
+            python -c 'import json, sys; assert json.load(sys.stdin) == {"word_count": 4, "character_count": 26}'
