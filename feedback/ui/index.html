@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Live Task Feedback · Relayna Examples</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/ui/style.css">
+  <script type="module" src="/ui/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Relayna Examples</div>
+      <span class="connection" id="connection" data-state="idle"><i aria-hidden="true"></i><span id="connection-text">Idle</span></span>
+    </div>
+  </header>
+
+  <main>
+    <div class="intro">
+      <h1>Steer a running task</h1>
+      <p>Start a text analysis, then change its focus terms while the worker is running.</p>
+    </div>
+
+    <div class="workspace">
+      <div class="column">
+        <section class="panel" aria-labelledby="submit-heading">
+          <h2 id="submit-heading">Start an analysis</h2>
+          <form id="submit-form">
+            <label for="source">Source text</label>
+            <textarea id="source" name="text" rows="6" required>Every message in the queue has a task ID. When a consumer claims it, the broker starts a lease. Other consumers can see the queue depth, while the lease protects work already in progress.
+
+If a worker stops, another consumer can retry the task after the lease expires. A checkpoint records completed work so the new owner can replay only what it needs.
+
+The broker can replay feedback when a connection drops. Each checkpoint lets the worker process the latest instructions before it publishes the result.</textarea>
+            <label for="initial-terms">Initial focus terms</label>
+            <input id="initial-terms" name="focus_terms" value="queue, lease" aria-describedby="initial-hint">
+            <p class="hint" id="initial-hint">Separate up to eight words with commas.</p>
+            <button class="button primary" type="submit" id="submit">Run analysis <span aria-hidden="true">→</span></button>
+          </form>
+        </section>
+
+        <section class="panel feedback-panel" aria-labelledby="feedback-heading">
+          <h2 id="feedback-heading">Send feedback</h2>
+          <form id="feedback-form">
+            <label for="feedback-terms">New focus terms</label>
+            <input id="feedback-terms" name="focus_terms" value="replay, checkpoint" aria-describedby="feedback-hint">
+            <p class="hint" id="feedback-hint">Replace the terms at the next checkpoint. Leave blank to clear them.</p>
+            <div class="actions">
+              <button class="button primary" type="submit" id="send" disabled>Send feedback</button>
+              <button class="button quiet" type="button" id="retry" disabled>Retry last update</button>
+            </div>
+            <p id="feedback-response" class="inline-response" role="status"></p>
+          </form>
+        </section>
+      </div>
+
+      <div class="column">
+        <section class="panel monitor" aria-labelledby="activity-heading">
+          <header class="monitor-heading">
+            <div>
+              <h2 id="activity-heading">Task activity</h2>
+              <p id="task-id" class="task-id">No task selected</p>
+            </div>
+            <button class="button quiet small" type="button" id="connect" disabled>Connect</button>
+          </header>
+
+          <div class="progress">
+            <div class="progress-heading">
+              <span id="task-status">Waiting to start</span>
+              <span id="progress-label"></span>
+            </div>
+            <progress id="progress" value="0" max="100" aria-label="Analysis progress"></progress>
+          </div>
+
+          <ol id="activity" class="activity" role="log" aria-label="Task events" aria-live="polite">
+            <li class="empty">Events appear here when you run an analysis.</li>
+          </ol>
+        </section>
+
+        <section class="panel result" aria-labelledby="result-heading">
+          <h2 id="result-heading">Final result</h2>
+          <div id="result" aria-live="polite"><p class="empty">The completed report appears here.</p></div>
+        </section>
+      </div>
+    </div>
+    <p class="page-note" id="notice" role="status" hidden></p>
+  </main>
+</body>
+</html>

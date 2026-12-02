@@ -8,6 +8,7 @@ task profile as [Relayna Deploy](https://github.com/Relayna/relayna-deploy).
 | [HTTP task client](submit_task.py) | Authenticated Gateway submission, terminal status, and task history |
 | [Native Spooltail worker](worker/run.py) | SDK task envelopes, leased execution, and a persisted text-analysis result |
 | [Cell workload](worker/Dockerfile) | The same text-analysis handler behind the Cell stdin and stdout interface |
+| [Live feedback](feedback/README.md) | Steer a running text analysis, replay its feedback outcomes, and see where Spooltail seals feedback before completion |
 
 Clone this repository with `git clone https://github.com/Relayna/relayna-examples.git`.
 Run the commands below from its root.
