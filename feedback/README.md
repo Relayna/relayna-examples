@@ -4,14 +4,14 @@ This local example analyzes a block of text in eight checkpoints. Start an analy
 
 ## Run locally
 
-From the repository root, use Python 3.13, uv, and Docker. The requirements pin the feedback-sealing revisions from [Relayna SDK PR #3](https://github.com/Relayna/relayna-sdk/pull/3) and [Spooltail PR #18](https://github.com/Relayna/relayna-spooltail/pull/18).
+From the repository root, use Python 3.13, uv, and Docker. The requirements pin the Relayna SDK 1.15.0 and Spooltail 0.0.7 source revisions so the demo runs before the matching release assets are published. [Relayna SDK PR #3](https://github.com/Relayna/relayna-sdk/pull/3) · [Spooltail PR #18](https://github.com/Relayna/relayna-spooltail/pull/18)
 
 ```sh
 uv venv --python 3.13
 uv pip install -r feedback/requirements.txt
 
 docker build -t relayna-feedback-broker:demo \
-  'https://github.com/Relayna/relayna-spooltail.git#49f94f7c51ba0c97785cce0b2402ef6cc34543ec'
+  'https://github.com/Relayna/relayna-spooltail.git#04cdd8bab2c50de55a9df7033059ceda68387463'
 docker run -d --name relayna-feedback-broker \
   -p 127.0.0.1:19443:7443 -p 127.0.0.1:19474:7474 \
   -e SPOOLTAIL_GRPC_LISTEN=0.0.0.0:7443 -e SPOOLTAIL_GRPC_TLS=off \

@@ -13,6 +13,8 @@ task profile as [Relayna Deploy](https://github.com/Relayna/relayna-deploy).
 Clone this repository with `git clone https://github.com/Relayna/relayna-examples.git`.
 Run the commands below from its root.
 
+See the [changelog](CHANGELOG.md) for recent example changes.
+
 ## Submit through Gateway and inspect the result in Studio
 
 Start the [governed profile](https://github.com/Relayna/relayna-deploy#run-the-reference-stack)

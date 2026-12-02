@@ -1,3 +1,3 @@
-relayna[spooltail] @ git+https://github.com/Relayna/relayna-sdk.git@327eec1ab54749fc77bda9ff13da0f29915ae4d4
-relayna-spooltail @ git+https://github.com/Relayna/relayna-spooltail.git@49f94f7c51ba0c97785cce0b2402ef6cc34543ec#subdirectory=python
+relayna[spooltail] @ git+https://github.com/Relayna/relayna-sdk.git@4d6a207fc1bc099a80d131cf3ed91768842a7a04
+relayna-spooltail @ git+https://github.com/Relayna/relayna-spooltail.git@04cdd8bab2c50de55a9df7033059ceda68387463#subdirectory=python
 uvicorn>=0.34
