@@ -1,4 +1,5 @@
 site_name: Relayna Examples
+site_url: https://relayna.github.io/relayna-examples/
 site_description: Submit a Relayna task, replay worker status and check a Cell workload locally.
 site_dir: .local/site
 strict: true
