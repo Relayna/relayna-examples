@@ -1,0 +1,47 @@
+site_name: Relayna Examples
+site_url: https://relayna.github.io/relayna-examples/
+site_description: Submit a Relayna task, replay worker status and check a Cell workload locally.
+site_dir: .local/site
+strict: true
+theme:
+  name: material
+  font: false
+  icon:
+    logo: material/console
+  features:
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+nav:
+  - Run the handler: index.md
+  - Start a local stack: local-stack.md
+  - Submit and verify a task: task-client.md
+  - Run a native worker: worker.md
+  - Run the workload in Cell: cell.md
+  - Source on GitHub: https://github.com/Relayna/relayna-examples
+plugins:
+  - search
+markdown_extensions:
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+extra_css:
+  - assets/examples.css

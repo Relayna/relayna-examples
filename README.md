@@ -1,65 +1,63 @@
 # Relayna Examples
 
-Runnable examples that use the same [Relayna Protocol](https://github.com/Relayna/relayna-protocol)
-task profile as [Relayna Deploy](https://github.com/Relayna/relayna-deploy).
+Submit a task through Gateway, inspect its result in Studio, or run a Python
+worker against Spooltail. The worker and the Cell workload share a text
+handler you can test before starting any services.
 
-| Example | Shows |
-| --- | --- |
-| [HTTP task client](submit_task.py) | Authenticated Gateway submission, terminal status, and task history |
-| [Native Spooltail worker](worker/run.py) | SDK task envelopes, leased execution, and a persisted text-analysis result |
-| [Cell workload](worker/Dockerfile) | The same text-analysis handler behind the Cell stdin and stdout interface |
+[Start here](docs/index.md) · [Documentation site](https://relayna.github.io/relayna-examples/) · [Local stack](docs/local-stack.md) · [Task client](docs/task-client.md) · [Worker](docs/worker.md) · [Cell](docs/cell.md)
 
-Clone this repository with `git clone https://github.com/Relayna/relayna-examples.git`.
-Run the commands below from its root.
+## Count words without a stack
 
-## Submit through Gateway and inspect the result in Studio
-
-Start the [governed profile](https://github.com/Relayna/relayna-deploy#run-the-reference-stack)
-and run Deploy's `smoke.py` once to create the reference registration and
-scoped task key. With Deploy cloned next to this repository:
+Use Git, a shell and Python 3.13. From the directory where you keep checkouts,
+run these commands with synthetic input.
 
 ```sh
-python3 submit_task.py --gateway http://127.0.0.1:18380 \
+git clone https://github.com/Relayna/relayna-examples.git
+cd relayna-examples
+printf '%s\n' '{"text":"Relayna makes work visible"}' \
+  | python3 worker/text_agent.py
+```
+
+Expect `{"word_count": 4, "character_count": 26}`. The count includes the
+three spaces. This exercises [the handler](worker/text_agent.py) on your host.
+
+## Follow a task
+
+| Goal | Run from this checkout | What to verify |
+| --- | --- | --- |
+| [Submit through Gateway or a local SDK](docs/task-client.md) | [submit_task.py](submit_task.py) | The default `reference` service echoes the payload in `event.result.echo`. Compare the task ID and terminal event with history. |
+| [Process one broker delivery](docs/worker.md) | [worker/run.py](worker/run.py) | A new `text-` task has the same counts as above and a replayed `completed` event. |
+| [Check the image and hand it to Cell](docs/cell.md) | [worker/Dockerfile](worker/Dockerfile) and [worker/CellTask](worker/CellTask) | Check stdout locally, then verify `event.meta.cell.cell_id` on a configured Cell host. |
+
+For the HTTP example, [start the governed stack](docs/local-stack.md#gateway-and-studio)
+and wait for Deploy's smoke test to pass. From `relayna-examples/` with the
+guide's loopback ports and sibling Deploy checkout, run once.
+
+```sh
+python3 submit_task.py --gateway http://127.0.0.1:22780 \
   --key-file ../relayna-deploy/.local/reference.key \
   --payload '{"message":"Hello from Relayna Examples"}'
 ```
 
-The reference handler echoes the payload. Copy `task_id` from the JSON output
-and look it up in [Studio](http://127.0.0.1:18382/) under `reference`. Use
-`--service` to target a different registration with a matching key, or
-`--sdk http://127.0.0.1:18379` to use the local developer SDK endpoint directly.
+Copy the printed `example-` ID into Studio under `reference`. If the client
+times out, [investigate the original task](docs/task-client.md#if-the-client-stops)
+before retrying. Each invocation creates a new ID.
 
-## Run a native worker against Spooltail
+![Spooltail worker at fc12c13 returning four words, 26 characters and two replayed statuses](docs/assets/worker.png)
 
-Start Deploy's [developer profile](https://github.com/Relayna/relayna-deploy#deployment-profiles).
-With Python 3.13 or later and uv, run:
+*Local native worker run at [fc12c13](https://github.com/Relayna/relayna-examples/commit/fc12c139c228f7c3ea2da0812aefa8f6e9b3dc6b).
+[Repeat this run](docs/worker.md) to see the handler result and broker history together.*
 
-```sh
-uv run --no-project --with-requirements worker/requirements.txt \
-  python worker/run.py "Relayna makes work visible"
-```
+## Read or build the guides
 
-The example creates fresh work and status topics, submits one task, and uses
-the SDK worker to complete it. The output includes the replayed history and a result with `word_count: 4` and
-`character_count: 26`. Use `--target` to select a different broker.
-
-## Run the same handler in Cell
-
-Build the image in the container engine used by Cell:
+The [guide index](docs/index.md) links to the owning repositories and the
+versions used for the captures. From `relayna-examples/` with uv installed,
+build the searchable Material site or preview it locally.
 
 ```sh
-docker build -t relayna-examples/text-agent:local worker
+uv run --no-project --python 3.13 --with-requirements docs-requirements.txt mkdocs build --strict
+uv run --no-project --python 3.13 --with-requirements docs-requirements.txt mkdocs serve -a 127.0.0.1:22783
 ```
 
-Configure [Deploy's Cell profile](https://github.com/Relayna/relayna-deploy#run-the-sdk-supervisor-with-cell)
-with this image available to the Cell controller. With its local SDK port
-published, send:
-
-```sh
-python3 submit_task.py --sdk http://127.0.0.1:18379 \
-  --payload '{"text":"Relayna makes work visible"}'
-```
-
-The workload reads one JSON payload and returns the counts on stdout. The
-terminal status includes the Cell identity when the SDK supervisor captures
-it. The prebuilt workload image uses Python's standard library.
+The build writes to `.local/site/`. Open `http://127.0.0.1:22783/` during
+preview and press Ctrl+C to stop it.
