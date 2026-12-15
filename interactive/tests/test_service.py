@@ -15,13 +15,13 @@ from service import create_app
 from starlette.websockets import WebSocketDisconnect
 
 
-def wait_for(http, task, status):
+def wait_for(http, task, status, *, draft=False):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         response = http.get(f"/status/{task}")
         if response.status_code == 200:
             event = response.json()["event"]
-            if event["status"] == status and event["task_id"] == task:
+            if event["status"] == status and event["task_id"] == task and (not draft or event.get("result")):
                 return event
         time.sleep(0.1)
     raise AssertionError(f"{task} never reached {status}")
@@ -75,6 +75,23 @@ class ServiceTest(unittest.TestCase):
                 },
             )
         )
+
+    def test_default_draft_survives_restart_and_finishes_with_same_receipt(self):
+        del os.environ["INTERACTIVE_WINDOW_SECONDS"]
+        task = "translate~manual"
+        route = f"/tasks/{task}/interactions"
+        with TestClient(create_app(), headers=self.auth) as http:
+            body = {"task_id": task, "payload": {"text": "Hello.", "language": "French"}}
+            http.post("/tasks", json=body).raise_for_status()
+            draft = wait_for(http, task, "running", draft=True)
+            self.assertIn("finish", draft["meta"]["interaction"]["allowed_actions"])
+        with TestClient(create_app(), headers=self.auth) as http:
+            command = {"interaction_id": "done", "action": "finish", "input": {}, "expected_revision": 0}
+            receipt = http.post(route, json=command)
+            self.assertEqual(receipt.status_code, 202)
+            result = wait_for(http, task, "completed")
+            self.assertEqual(result["result"], draft["result"])
+            self.assertEqual(http.post(route, json=command).json(), receipt.json())
 
     def test_restart_replay_cancel_and_child(self):
         task = "translate~demo"

@@ -122,6 +122,18 @@ class Renderer:
             await self.gateway.aclose()
 
     async def __call__(self, task_id, state):
+        try:
+            return await self.render(task_id, state)
+        finally:
+            # Submit the replacement first. Correctness never depends on cancellation.
+            while state.superseded:
+                child_id = state.superseded.pop()
+                if self.gateway:
+                    with suppress(httpx.HTTPError, TimeoutError):
+                        async with asyncio.timeout(0.3):
+                            await self.gateway.post(f"tasks/{child_id}/cancel")
+
+    async def render(self, task_id, state):
         if not state.payload["text"].strip():
             raise RenderError("Provide text to process")
         if self.service == "summarize":

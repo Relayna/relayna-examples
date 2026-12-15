@@ -35,6 +35,9 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
         )
         updates = [SpooltailFeedback(self.task.task_id, c["interaction_id"], c) for c in commands]
         ctx.feedback_history = AsyncMock(return_value=updates)
+        ctx.feedback_history.side_effect = lambda *, after: (
+            [] if updates and after == updates[-1].feedback_id else updates
+        )
         ctx.seal_feedback = AsyncMock()
         ctx.defer = AsyncMock()
         ctx.publish_status = AsyncMock(side_effect=lambda **event: self.events.append(event))
@@ -42,6 +45,43 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
 
     def decisions(self):
         return [e["meta"]["interaction"] for e in self.events if e["status"] == "feedback"]
+
+    async def test_manual_finish_requires_a_visible_current_draft_and_seals_once(self):
+        self.worker.window = None
+        early = edit("early", "finish", expected_revision=0)
+        await self.worker(self.task, self.context(early))
+        self.assertEqual(self.decisions()[-1]["disposition"], "rejected")
+        self.assertIn("finish", self.events[-1]["meta"]["interaction"]["allowed_actions"])
+        self.assertIsNone(self.store.load("demo").deadline)
+        with patch("workflow.time.time", return_value=10**11):
+            await self.worker(self.task, self.context())
+        missing = edit("missing", "finish")
+        stale = edit("stale", "finish", expected_revision=1)
+        await self.worker(self.task, self.context(missing, stale))
+        self.assertEqual([d["disposition"] for d in self.decisions()], ["rejected"] * 3)
+        draft = self.events[-1]["result"]
+        finish = self.context(edit("done", "finish", expected_revision=0))
+        finish.seal_feedback.side_effect = FeedbackPendingError()
+        await self.worker(self.task, finish)
+        self.assertEqual(self.decisions()[-1]["disposition"], "applied")
+        later = self.context(edit("late", "change_language", {"language": "Thai"}))
+        await self.worker(self.task, later)
+        later.seal_feedback.assert_awaited_once_with(after="late")
+        self.assertEqual(self.decisions()[-1]["disposition"], "rejected")
+        self.assertEqual(self.events[-1]["status"], "completed")
+        self.assertEqual(self.events[-1]["result"], draft)
+        self.assertEqual(self.events[-1]["meta"]["interaction"]["revision"], 1)
+
+    async def test_edit_arriving_during_render_hides_superseded_result(self):
+        change = edit("lang", "change_language", {"language": "Spanish"})
+        arriving = self.context(change)
+        race = self.context()
+        race.feedback_history.side_effect = [[], arriving.feedback_history.return_value]
+        await self.worker(self.task, race)
+        self.assertIsNone(self.store.load("demo").draft)
+        await self.worker(self.task, arriving)
+        self.assertNotIn("[French]", json.dumps(self.events))
+        self.assertEqual(self.events[-1]["result"], {"text": "[Spanish] hola banco."})
 
     async def test_pause_preserves_timer_and_edits_recompute_the_draft(self):
         with patch("workflow.time") as clock:
@@ -107,6 +147,9 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
             descriptor("summarize"), self.store, Renderer("summarize"), window=0, latest=AsyncMock()
         )
         await worker(self.task, self.context())
+        self.assertNotIn("finish", self.events[-1]["meta"]["interaction"]["allowed_actions"])
+        await worker(self.task, self.context(edit("bypass", "finish", expected_revision=0)))
+        self.assertEqual(self.decisions()[-1]["disposition"], "rejected")
         old = self.store.load("demo").question["id"]
         await worker(self.task, self.context(edit("short", "set_length", {"bullets": 1})))
         state = self.store.load("demo")

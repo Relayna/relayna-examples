@@ -76,7 +76,7 @@ uvicorn service:app --host 0.0.0.0 --port 8080
 | `INTERACTIVE_SERVICE` | `translate` (default) or `summarize` |
 | `INTERACTIVE_AUTH_FILE` | Required file holding that service's raw Gateway upstream bearer token |
 | `INTERACTIVE_STATE_DIR` | Writable persistent directory, default `/state` |
-| `INTERACTIVE_WINDOW_SECONDS` | Seconds to edit a ready draft, default 35. Set 0 for immediate completion unless approval is required. |
+| `INTERACTIVE_WINDOW_SECONDS` | Default `manual` keeps a draft editable until Finish. A nonnegative number auto-completes after that many seconds from draft readiness. Zero completes immediately. Approval always takes precedence. |
 | `SPOOLTAIL_TARGET` | Private plaintext gRPC endpoint, default `spooltail:7443` |
 | `SPOOLTAIL_WS_URL` | Private broker WebSocket, default `ws://spooltail:7474/ws` |
 
@@ -132,6 +132,13 @@ Use the current `allowed_actions` to choose the next operation.
   To summarize a completed translation, submit its `result.text` as `text`
   under a **distinct** task ID. Include `parent_task_id`, `parent_service`
   and `parent_revision` in the payload to preserve lineage.
+- For either service, a `running` event with `result.text` and `finish` in
+  `allowed_actions` is an editable draft. Submit `{"interaction_id":"finish-1",
+  "action":"finish","input":{},"expected_revision":1}` with the displayed
+  revision to complete it. An edit replaces pending work. The worker ignores
+  superseded results and requests cancellation when possible. Already
+  dispatched model calls may still incur charges. Finish or cancel idle
+  manual tasks to stop the worker checking for feedback.
 - Either service accepts `approval: true`. At `waiting_for_approval`, send
   `approve` with `{"approved":true}` and the current question ID. Approval
   releases that revision immediately. Edits invalidate the question.
@@ -162,7 +169,10 @@ arrived, the worker processes it before trying again.
   includes `"metadata":{"feedback":"on"}`. Without a glossary, the full
   text goes in one child so all sentences share one upstream wait. With
   a glossary, the renderer still splits sentences around protected terms.
-  This setting has no effect offline.
+  Configure the upstream feedback window to zero when Relayna owns the
+  edit session. Otherwise each child can spend that window waiting before
+  returning its text. Allow concurrent upstream work so an edit can start
+  while an older call winds down. This setting has no effect offline.
 - For isolated summaries, set `INTERACTIVE_SUMMARY_CELL_IMAGE` to
   `relayna-interactive/summary-cell:v1` on a [Cell host](../docs/cell.md)
   with the interactive summary image available. Mount the trusted launcher

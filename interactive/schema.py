@@ -62,6 +62,7 @@ def descriptor(service):
         "actions": [
             *actions,
             action("approve", "Approve", approved={"type": "boolean", "title": "Approved"}),
+            action("finish", "Finish"),
             action("pause", "Pause"),
             action("resume", "Resume"),
         ],

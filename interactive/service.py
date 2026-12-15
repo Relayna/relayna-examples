@@ -60,7 +60,8 @@ def create_app():
         directory = Path(os.getenv("INTERACTIVE_STATE_DIR", "/state"))
         directory.mkdir(parents=True, exist_ok=True)
         target = os.getenv("SPOOLTAIL_TARGET", "spooltail:7443")
-        window = float(os.getenv("INTERACTIVE_WINDOW_SECONDS", "35"))
+        policy = os.getenv("INTERACTIVE_WINDOW_SECONDS", "manual").strip().lower()
+        window = None if policy == "manual" else float(policy)
         with Checkpoints(directory / f"{service}.sqlite3") as checkpoints:
             async with SpooltailClient(target, tls=False) as client, Renderer(service) as render:
                 await client.ping()

@@ -33,6 +33,8 @@ class State:
     deadline: float | None = None
     question: dict | None = None
     approved: bool = False
+    finished: bool = False
+    superseded: list[str] = field(default_factory=list)
     failure: str | None = None
     draft: str | None = None
     meaning: str | None = None
@@ -47,7 +49,7 @@ class State:
 
     @property
     def phase(self):
-        if self.failure or self.approved:
+        if self.failure or self.approved or self.finished:
             return "finalizing"
         if self.paused:
             return "paused"
@@ -92,6 +94,10 @@ class State:
             if self.remaining is not None:
                 self.deadline = time.time() + self.remaining
                 self.remaining = None
+        elif action == "finish":
+            if command.expected_revision is None:
+                raise InteractionRejected("revision_required")
+            self.finished = True
         elif action == "approve":
             self.approved = data["approved"]
             if not self.approved:
@@ -114,6 +120,9 @@ class State:
             else:
                 raise InteractionRejected("unknown_action")
             self.draft = self.deadline = None
+            # A child from a previous revision can never supply this draft.
+            self.superseded.extend(child["id"] for child in self.children.values())
+            self.children.clear()
         self.revision += 1
         self.question = None  # A question can only authorize this exact task revision.
         self.prepare_question()
@@ -145,11 +154,13 @@ class Checkpoints:
 
 class Worker:
     def __init__(self, spec, checkpoints, render, window, *, latest):
-        if not math.isfinite(window) or window < 0:
-            raise ValueError("INTERACTIVE_WINDOW_SECONDS must be finite and nonnegative")
+        if window is not None and (not math.isfinite(window) or window < 0):
+            raise ValueError("INTERACTIVE_WINDOW_SECONDS must be manual or finite and nonnegative")
         self.descriptor = InteractionDescriptor.model_validate(spec)
         self.edits = [
-            a.name for a in self.descriptor.actions if a.name not in {"answer", "approve", "pause", "resume"}
+            a.name
+            for a in self.descriptor.actions
+            if a.name not in {"answer", "approve", "finish", "pause", "resume"}
         ]
         self.store = checkpoints
         self.render = render
@@ -168,6 +179,8 @@ class Worker:
                 allowed = ["approve", *self.edits, "pause", "cancel"]
             case _:
                 allowed = [*self.edits, "pause", "cancel"]
+                if state.draft is not None:
+                    allowed.append("finish")
         return InteractionMeta(
             revision=state.revision, allowed_actions=allowed, question=state.question, **state.parent
         )
@@ -237,19 +250,28 @@ class Worker:
             state.question = None
         if state.phase in {"running", "revising"} and state.draft is None:
             try:
-                state.draft = await self.render(task_id, state)
-                if state.draft is not None:
-                    state.prepare_question()
-                    state.deadline = time.time() + self.window
-                    state.dirty = True
-                    await self.announce(context, task_id, state)
+                draft = await self.render(task_id, state)
+                failure = None
             except RenderError as exc:
-                state.failure = str(exc)
+                draft, failure = None, str(exc)
+            # Apply edits received during rendering before exposing a result or error.
+            if (draft is not None or failure) and await context.feedback_history(after=state.cursor):
+                self.store.save(task_id, state)
+                await context.defer(delay_ms=100)
+                return
+            state.failure = failure
+            if draft is not None:
+                state.draft = draft
+                state.prepare_question()
+                state.deadline = None if self.window is None else time.time() + self.window
+                state.dirty = True
+                await self.announce(context, task_id, state)
             self.store.save(task_id, state)
 
         ready = state.phase == "running" and state.deadline is not None and time.time() >= state.deadline
         if state.phase != "finalizing" and not ready:
-            await context.defer(delay_ms=1000)
+            rendering = state.phase in {"running", "revising"} and state.draft is None
+            await context.defer(delay_ms=200 if rendering else 1000)
             return
         self.store.save(task_id, state)
         try:

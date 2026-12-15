@@ -55,6 +55,26 @@ class RendererTest(unittest.IsolatedAsyncioTestCase):
             render = await self.enterAsyncContext(Renderer("translate"))
         return render, submissions
 
+    async def test_replacement_submits_before_best_effort_cancel_and_ignores_old_id(self):
+        render, submissions = await self.gateway_renderer(steerable=True)
+        state = State({"text": "Hello.", "language": "French"})
+        self.assertIsNone(await render("demo", state))
+        old = next(iter(submissions))
+        state.apply(Mock(action="change_language", input={"language": "Thai"}))
+        post = render.gateway.post
+
+        async def submit(path, **kwargs):
+            if path == f"tasks/{old}/cancel":
+                self.assertEqual(len(submissions), 2)
+                raise httpx.ReadTimeout("cancel unavailable")
+            return await post(path, **kwargs)
+
+        with patch.object(render.gateway, "post", side_effect=submit) as calls:
+            self.assertIsNone(await render("demo", state))
+            self.assertEqual(calls.await_count, 2)
+        self.assertNotIn(old, [child["id"] for child in state.children.values()])
+        self.assertEqual(await render("demo", state), "HELLO.")
+
     async def test_gateway_cache_glossary_and_register(self):
         render, submissions = await self.gateway_renderer()
         state = State({"text": "Hello. River bank.", "language": "Thai"})
