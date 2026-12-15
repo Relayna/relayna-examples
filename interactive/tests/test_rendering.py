@@ -19,20 +19,25 @@ class RendererTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summarize("春。夏！秋？", 2), "- 春。\n- 夏！")
         self.assertEqual(summarize("a short fragment", 3), "- a short fragment")
 
-    async def test_gateway_cache_glossary_and_register(self):
+    async def gateway_renderer(self, *, steerable=False):
         submissions = {}
         key = Path(self.enterContext(tempfile.TemporaryDirectory())) / "key"
         key.write_text(secrets.token_hex(32))
         self.enterContext(
             patch.dict(os.environ, {"TRANSLATION_KEY_FILE": str(key), "GATEWAY_URL": "http://gateway"})
         )
+        if steerable:
+            os.environ["TRANSLATION_STEERABLE"] = "1"
+        else:
+            os.environ.pop("TRANSLATION_STEERABLE", None)
 
         def gateway(request):
             self.assertEqual(request.headers["authorization"], "Bearer " + key.read_text())
             if request.method == "POST":
                 self.assertEqual(request.url.path, "/services/translation-service/tasks")
                 body = json.loads(request.content)
-                self.assertEqual(set(body["payload"]), {"text", "language_target"})
+                if not steerable:
+                    self.assertEqual(set(body["payload"]), {"text", "language_target"})
                 child = body["task_id"]
                 self.assertNotIn(child, submissions)
                 submissions[child] = body["payload"]
@@ -48,6 +53,10 @@ class RendererTest(unittest.IsolatedAsyncioTestCase):
             side_effect=lambda **kw: client(transport=httpx.MockTransport(gateway), **kw),
         ):
             render = await self.enterAsyncContext(Renderer("translate"))
+        return render, submissions
+
+    async def test_gateway_cache_glossary_and_register(self):
+        render, submissions = await self.gateway_renderer()
         state = State({"text": "Hello. River bank.", "language": "Thai"})
         self.assertIsNone(await render("demo", state))
         self.assertIsNone(await render("demo", state))
@@ -62,6 +71,24 @@ class RendererTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await render("demo", state))
         self.assertEqual(
             list(submissions.values())[-1], {"text": "Hello.", "language_target": "Thai (formal register)"}
+        )
+
+    async def test_steerable_gateway_batches_text_and_keeps_glossary_replacements_local(self):
+        render, submissions = await self.gateway_renderer(steerable=True)
+        text = "Hello.\nRiver bank."
+        state = State({"text": text, "language": "French"}, tone="formal")
+        self.assertIsNone(await render("demo", state))
+        self.assertEqual(await render("demo", state), text.upper())
+        options = {"language_target": "French (formal register)", "metadata": {"feedback": "on"}}
+        self.assertEqual(list(submissions.values()), [dict(options, text=text)])
+
+        state.revision += 1
+        state.glossary["bank"] = "shore"
+        self.assertIsNone(await render("demo", state))
+        self.assertIsNone(await render("demo", state))
+        self.assertEqual(await render("demo", state), "HELLO. RIVER shore.")
+        self.assertEqual(
+            list(submissions.values())[1:], [dict(options, text="Hello."), dict(options, text="River")]
         )
 
     async def test_uncertain_submission_checks_original_id_before_retry(self):

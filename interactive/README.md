@@ -156,6 +156,13 @@ arrived, the worker processes it before trying again.
   IDs, reuses unchanged fragments and inserts glossary terms literally.
   A tone change qualifies the target, for example `Thai (formal register)`.
   No provider credential is needed by the worker.
+- By default, Gateway translation sends one sentence at a time. If the
+  upstream service requires feedback mode to honor language and tone, set
+  `TRANSLATION_STEERABLE=1` on the translator. Each child payload then
+  includes `"metadata":{"feedback":"on"}`. Without a glossary, the full
+  text goes in one child so all sentences share one upstream wait. With
+  a glossary, the renderer still splits sentences around protected terms.
+  This setting has no effect offline.
 - For isolated summaries, set `INTERACTIVE_SUMMARY_CELL_IMAGE` to
   `relayna-interactive/summary-cell:v1` on a [Cell host](../docs/cell.md)
   with the interactive summary image available. Mount the trusted launcher

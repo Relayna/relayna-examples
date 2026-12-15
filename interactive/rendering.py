@@ -98,6 +98,7 @@ class Renderer:
     def __init__(self, service):
         self.service = service
         self.image = os.getenv("INTERACTIVE_SUMMARY_CELL_IMAGE")
+        self.steerable = os.getenv("TRANSLATION_STEERABLE") == "1"
         self.gateway = None
 
     async def __aenter__(self):
@@ -139,7 +140,9 @@ class Renderer:
         terms = state.glossary
         pattern = "|".join(map(re.escape, sorted(terms, key=len, reverse=True)))
         output = []
-        for index, sentence in enumerate(sentences(text)):
+        # A steerable child has its own feedback window. Share one across the document.
+        whole_text = self.gateway is not None and self.steerable and not terms
+        for index, sentence in enumerate([text] if whole_text else sentences(text)):
             parts = re.split(f"({pattern})", sentence, flags=re.IGNORECASE) if terms else [sentence]
             for position, fragment in enumerate(parts):
                 if position % 2:
@@ -149,8 +152,8 @@ class Renderer:
                     fragment = re.sub(r"\bbank\b", state.meaning, fragment, flags=re.IGNORECASE)
                 if self.gateway is None:
                     parts[position] = offline(fragment, language)
-                elif re.search(r"\w", fragment):
-                    source = fragment.strip()
+                elif whole_text or re.search(r"\w", fragment):
+                    source = fragment if whole_text else fragment.strip()
                     translated = await self.segment(task_id, state, index, position, source, language)
                     if translated is None:
                         return None  # Checkpoint and defer instead of waiting on the child.
@@ -165,7 +168,11 @@ class Renderer:
         return result
 
     async def segment(self, task_id, state, index, position, text, language):
-        key = hashlib.sha256(json.dumps([text, language]).encode()).hexdigest()
+        payload = {"text": text, "language_target": language}
+        if self.steerable:
+            payload["metadata"] = {"feedback": "on"}
+        # Preserve existing default-mode checkpoints and isolate steerable children.
+        key = hashlib.sha256(json.dumps(list(payload.values())).encode()).hexdigest()
         if key in state.cache:
             return state.cache[key]
         if key not in state.children:
@@ -179,10 +186,7 @@ class Renderer:
             if child["phase"] == "submit":
                 # A timeout may hide a durable receipt. Look up this ID before retrying.
                 child["phase"] = "uncertain"
-                response = await self.gateway.post(
-                    "tasks",
-                    json={"task_id": child["id"], "payload": {"text": text, "language_target": language}},
-                )
+                response = await self.gateway.post("tasks", json={"task_id": child["id"], "payload": payload})
                 response.raise_for_status()
                 if response.json()["task_id"] != child["id"]:
                     raise RenderError("Translation task ID mismatch")
