@@ -27,6 +27,7 @@ three spaces. This exercises [the handler](worker/text_agent.py) on your host.
 | --- | --- | --- |
 | [Submit through Gateway or a local SDK](docs/task-client.md) | [submit_task.py](submit_task.py) | The default `reference` service echoes the payload in `event.result.echo`. Compare the task ID and terminal event with history. |
 | [Process one broker delivery](docs/worker.md) | [worker/run.py](worker/run.py) | A new `text-` task has the same counts as above and a replayed `completed` event. |
+| [Answer a question and approve a summary](interactive/README.md) | [interactive/service.py](interactive/service.py) | A translation resumes after a restart and a separate summary task records its parent revision. |
 | [Check the image and hand it to Cell](docs/cell.md) | [worker/Dockerfile](worker/Dockerfile) and [worker/CellTask](worker/CellTask) | Check stdout locally, then verify `event.meta.cell.cell_id` on a configured Cell host. |
 
 For the HTTP example, [start the governed stack](docs/local-stack.md#gateway-and-studio)

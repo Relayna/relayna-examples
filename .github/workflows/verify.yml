@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m compileall -q submit_task.py worker
+      - run: python -m compileall -q submit_task.py worker interactive
       - run: python submit_task.py --help
       - run: docker build -t relayna-text-agent:verify worker
       - name: Run the Cell workload's input and output contract
