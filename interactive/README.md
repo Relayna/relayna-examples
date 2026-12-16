@@ -288,6 +288,6 @@ enabled, draft text, progress and snapshots stay private until approval.
   Review the result before use. A provider failure fails the task.
 - To isolate filtering instead of using the local processor, mount the same
   launcher and socket on `filter` and set `INTERACTIVE_FILTER_CELL_IMAGE` to
-  `relayna-conversation/filter-cell:v1`. Build the image following the
-  [Cell filter guide](https://github.com/Relayna/relayna-cell/tree/8692a4972a6b457027db617dc0c6283992b4f584/examples/conversation-filter).
+  `relayna-conversation/filter-cell:v2`. Build the image following the
+  [Cell filter guide](https://github.com/Relayna/relayna-cell/tree/228910449e62f76470259caa3f018c0af16bde8b/examples/conversation-filter).
   Only `text`, `limit` and the optional `keyword` reach the workload.
