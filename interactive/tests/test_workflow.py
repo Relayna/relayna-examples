@@ -373,3 +373,104 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((same.revision, same.content_revision, same.draft), (5, 5, state.draft), text)
             self.assertEqual(same.overrides, state.overrides)
             self.assertEqual(same.glossary, state.glossary)
+
+    async def message(self, text, revision):
+        key = str(len(self.events))
+        await self.worker(
+            self.task, self.context(edit(key, "message", {"text": text}, expected_revision=revision))
+        )
+        state = self.store.load("demo")
+        for _ in range(3):
+            if state.draft or state.phase not in {"running", "revising"}:
+                break
+            await self.worker(self.task, self.context())
+            state = self.store.load("demo")
+        event = next(e for e in self.events if e["meta"].get("conversation", {}).get("reply_to") == key)
+        return state, event["message"]
+
+    async def test_scoped_memory_protected_terms_and_selective_restore(self):
+        self.task.payload["text"] = "Hello world.\n\nEBITDA thanks.\n\nEBITDA hello."
+        for _ in range(3):
+            await self.worker(self.task, self.context())
+        first = self.store.settings("demo", 1)
+        state, _ = await self.message(
+            "Give the second paragraph a more executive tone but preserve EBITDA.", 0
+        )
+        self.assertEqual(state.overrides["2"], {"tone": "formal", "terms": {"ebitda": "EBITDA"}})
+        state, _ = await self.message("Apply that to the next paragraph", 1)
+        self.assertEqual(state.overrides["3"], state.overrides["2"])
+        state, _ = await self.message("Use the previous tone", 2)
+        self.assertEqual(state.overrides["3"]["tone"], "neutral")
+        with patch.object(self.worker.render, "render", side_effect=AssertionError):
+            state, _ = await self.message("Restore paragraph 2 from version 1", 3)
+        self.assertEqual(state.draft, "[French] bonjour monde.\n\nEBITDA merci.\n\nEBITDA bonjour.")
+        self.assertEqual((state.content_revision, state.parent_content_revision), (5, 4))
+        self.assertEqual(self.store.settings("demo", 1), first)
+        self.assertEqual(self.store.settings("demo", 4)["overrides"]["2"]["tone"], "formal")
+        self.assertEqual(state.overrides["2"]["literal"], "EBITDA merci.")
+        for invalid in (
+            "restore paragraph 2 from version 10",
+            "restore paragraph 0 from version 1",
+            "finish",
+            "apply that to the next paragraph",
+        ):
+            same, _ = await self.message(invalid, 4)
+            self.assertEqual((same.revision, same.content_revision, same.draft), (4, 5, state.draft))
+
+    async def test_preview_context_and_historical_references(self):
+        self.task.payload["text"] = "Equity and shares.\n\nEBITDA and API."
+        await self.worker(self.task, self.context())
+        await self.worker(self.task, self.context())
+        original = self.store.load("demo")
+        state, reply = await self.message("Preview a more formal version", 0)
+        self.assertIn("[formal]", reply)
+        self.assertEqual((state.draft, state.revision, state.content_revision), (original.draft, 0, 1))
+        state, _ = await self.message("Keep technical terms in English", 0)
+        self.assertEqual(state.glossary, {"ebitda": "EBITDA", "api": "API"})
+        state, _ = await self.message("Make it appropriate for the board", 1)
+        self.assertEqual(state.tone, "formal")
+        state, reply = await self.message(
+            "Can you put back the opening from v1 without changing the rest? Why was equity translated like that?",
+            2,
+        )
+        self.assertIn("ownership interest", reply)
+        self.assertEqual(state.draft, "[French] Equity and shares.\n\n[formal] EBITDA and API.")
+        state, reply = await self.message(
+            "I preferred the introduction from the first version. Bring that back, keep everything else, "
+            "and explain why you translated equity that way.",
+            3,
+        )
+        self.assertIn("equity", reply)
+        self.assertEqual(state.revision, 4)
+
+    async def test_proactive_question_wake_expiration_and_manual_park(self):
+        self.worker.render.intelligence = True
+        self.worker.window = None
+        self.worker.wake = True
+        self.task.payload["text"] = "Equity."
+        ctx = self.context()
+        await self.worker(self.task, ctx)
+        question = self.store.load("demo").question
+        self.assertEqual(question["choices"], ["Ownership interest", "Fairness"])
+        self.assertTrue(295000 <= ctx.defer.await_args.kwargs["delay_ms"] <= 300000)
+        ctx = self.context(edit("choose", "answer", {"answer": "Fairness"}, question_id=question["id"]))
+        await self.worker(self.task, ctx)
+        self.assertEqual(self.store.load("demo").draft, "[French] Fairness.")
+        ctx.defer.assert_awaited_once_with(delay_ms=3600000)
+        await self.worker(self.task, self.context(edit("finish", "finish", expected_revision=1)))
+        self.assertEqual(self.events[-1]["status"], "completed")
+
+    async def test_no_preview_or_explanation_leaks_private_text(self):
+        self.task.payload.update(approval=True, text="Confidential EBITDA.")
+        await self.worker(self.task, self.context())
+        for request in (
+            "preview a more formal version",
+            "why did you translate this?",
+            "restore paragraph 1 from version 1",
+            "approve",
+        ):
+            state, _ = await self.message(request, 0)
+            self.assertEqual(state.content_revision, 0)
+            self.assertFalse(state.approved)
+        self.assertNotIn("Confidential", json.dumps(self.events))
+        self.assertNotIn("revision_usage", json.dumps(self.events))

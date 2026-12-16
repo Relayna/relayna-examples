@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -9,7 +10,7 @@ from secrets import compare_digest
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from relayna.consumer import RetryPolicy
-from relayna.spooltail import SpooltailTaskConsumer, create_spooltail_status_router
+from relayna.spooltail import SpooltailTaskConsumer, SpooltailTaskContext, create_spooltail_status_router
 from relayna_spooltail import SpooltailClient
 from rendering import Renderer
 from schema import conversation, descriptor
@@ -43,11 +44,24 @@ async def deny_ws(websocket, task_id):
 
 def create_app():
     service = os.getenv("INTERACTIVE_SERVICE", "translate")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", service):
+        raise ValueError("Invalid service name")
     adapter = None
     if service == "search":
         from adapter import SearchAdapter
 
         adapter = SearchAdapter.from_env()
+    elif service not in {"translate", "summarize", "filter"} and (
+        service == "report" or os.getenv("REST_CONFIG")
+    ):
+        from rest_adapter import RestAdapter
+
+        adapter = RestAdapter.from_env()
+    capabilities = (
+        adapter.conversation()
+        if adapter and service != "search"
+        else conversation(service, streaming=bool(os.getenv("STREAM_KEY_FILE")))
+    )
     spec = adapter.descriptor() if adapter else descriptor(service)
     topics = {
         "task_topic": f"{service}.tasks",
@@ -67,6 +81,7 @@ def create_app():
         target = os.getenv("SPOOLTAIL_TARGET", "spooltail:7443")
         policy = os.getenv("INTERACTIVE_WINDOW_SECONDS", "manual").strip().lower()
         window = None if policy == "manual" else float(policy)
+        wake = os.getenv("WORKER_WAKE") == "1"
         with Checkpoints(directory / f"{service}.sqlite3") as checkpoints:
             async with SpooltailClient(target, tls=False) as client, Renderer(service, adapter) as render:
                 await client.ping()
@@ -79,8 +94,13 @@ def create_app():
                         render,
                         window,
                         latest=partial(client.latest, topics["status_topic"]),
+                        capabilities=capabilities,
+                        wake=wake,
                     ),
                     group=f"{service}.workers",
+                    cancel_check_seconds=None
+                    if wake and hasattr(SpooltailTaskContext, "stream_with_feedback")
+                    else 0.25,
                     retry_policy=RetryPolicy(max_retries=3, delay_ms=1000),
                     **topics,
                 )
@@ -107,7 +127,7 @@ def create_app():
             spooltail_ws_url=os.getenv("SPOOLTAIL_WS_URL", "ws://spooltail:7474/ws"),
             authorize_feedback=deny_ws,
             interaction=spec,
-            conversation=conversation(service),
+            conversation=capabilities,
             authorize_interaction=authorize_interaction,
             **topics,
         )

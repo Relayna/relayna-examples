@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 from sources import encode_sources, filter_sources
+from streaming import Provider, RenderError, checked_text
 from translation import segments
 
 
@@ -45,10 +46,6 @@ def offline(text, language):
         text,
         flags=re.IGNORECASE,
     )
-
-
-class RenderError(Exception):
-    """A safe message for a terminal failure. Never include upstream response bodies."""
 
 
 async def cell_task(image, task_id, payload):
@@ -93,12 +90,6 @@ async def cell_task(image, task_id, payload):
     return response["result"]
 
 
-def checked_text(text):
-    if not isinstance(text, str) or not text.strip() or len(text.encode()) > 256 * 1024:
-        raise RenderError("Missing or oversized result")
-    return text
-
-
 class Renderer:
     def __init__(self, service, adapter=None):
         self.service = service
@@ -109,10 +100,16 @@ class Renderer:
         elif service == "filter":
             self.image = os.getenv("INTERACTIVE_FILTER_CELL_IMAGE")
         self.model = None
+        self.provider = None
+        self.intelligence = os.getenv("STREAM_INTELLIGENCE") == "1"
         self.steerable = os.getenv("TRANSLATION_STEERABLE") == "1"
         self.gateway = None
 
     async def __aenter__(self):
+        if self.service in {"translate", "summarize"} and (key_file := os.getenv("STREAM_KEY_FILE")):
+            self.provider = Provider(key_file)
+            self.image = None
+            return self
         key_file = os.getenv("TRANSLATION_KEY_FILE")
         if self.service == "translate" and key_file:
             token = Path(key_file).read_text().strip()
@@ -145,6 +142,8 @@ class Renderer:
         return self
 
     async def __aexit__(self, *exc):
+        if self.provider:
+            await self.provider.client.aclose()
         if self.gateway:
             await self.gateway.aclose()
         if self.model:
@@ -169,9 +168,9 @@ class Renderer:
             raise RenderError("Summary did not complete")
         return checked_text(choice["message"]["content"]).strip()
 
-    async def __call__(self, task_id, state):
+    async def __call__(self, task_id, state, publish=None):
         try:
-            return await self.render(task_id, state)
+            return await self.render(task_id, state, publish)
         except (
             ValueError,
             TypeError,
@@ -192,7 +191,14 @@ class Renderer:
                         async with asyncio.timeout(0.3):
                             await self.gateway.post(f"tasks/{child_id}/cancel")
 
-    async def render(self, task_id, state):
+    async def render(self, task_id, state, publish=None):
+        if self.adapter and self.service != "search":
+            fields = self.adapter.descriptor()["input_schema"]["properties"]
+            payload = {k: v for k, v in state.payload.items() if k in fields}
+            try:
+                return checked_text(await self.adapter.execute(payload, task_id=task_id))
+            except Exception:
+                raise RenderError("REST request failed") from None
         if self.service == "search":
             payload = {
                 key: state.payload[key]
@@ -209,11 +215,21 @@ class Renderer:
             raise RenderError("Provide text to process")
         if self.service == "summarize":
             payload = {"text": state.payload["text"], "bullets": state.payload.get("bullets", 3)}
+            if self.provider:
+                return await self.provider.stream(
+                    "Summarize text in its language. Use the requested number of concise bullets, "
+                    "one per line starting with '- '. Adapt tone and vocabulary to the domain.",
+                    dict(payload, tone=state.tone, domain=state.domain),
+                    state,
+                    "",
+                    publish,
+                )
             if self.image:
                 return checked_text((await cell_task(self.image, task_id, payload))["text"])
             if self.model:
                 return await self.model_summary(**payload)
-            return summarize(**payload)
+            summary = summarize(**payload)
+            return summary if state.tone == "neutral" else f"[{state.tone}] {summary}"
 
         if self.service == "filter":
             payload = {"text": state.payload["text"], "limit": state.payload.get("limit", 10)}
@@ -237,11 +253,15 @@ class Renderer:
             terms = state.glossary | scope.get("terms", {})
             if "literal" in scope:
                 translated = source
+            elif self.provider:
+                translated = await self.provider.translate(
+                    state, source, tone, terms, output + separator, publish
+                )
             else:
                 translated = await self.translate(task_id, state, source, language, tone, terms)
                 if translated is None:
                     return None
-            if not self.gateway:
+            if not self.gateway and not self.provider:
                 if not state.segment_index:
                     output = f"[{language}] "
                 if (
@@ -256,7 +276,7 @@ class Renderer:
                 return output
             state.segment_index += 1
             state.partial = output
-            if self.gateway or len(output) - start >= 400 or len(chunks) <= 10:
+            if not self.provider and (self.gateway or len(output) - start >= 400 or len(chunks) <= 10):
                 return None
         return checked_text(output)
 
@@ -275,7 +295,8 @@ class Renderer:
                     parts[position] = terms[fragment.lower()]
                     continue
                 if state.meaning:
-                    fragment = re.sub(r"\bbank\b", lambda _: state.meaning, fragment, flags=re.IGNORECASE)
+                    word = state.ambiguity or "bank"
+                    fragment = re.sub(rf"\b{word}\b", lambda _: state.meaning, fragment, flags=re.IGNORECASE)
                 if self.gateway is None:
                     parts[position] = offline(fragment, language)
                 elif whole_text or re.search(r"\w", fragment):
