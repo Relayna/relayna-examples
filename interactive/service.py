@@ -12,7 +12,7 @@ from relayna.consumer import RetryPolicy
 from relayna.spooltail import SpooltailTaskConsumer, create_spooltail_status_router
 from relayna_spooltail import SpooltailClient
 from rendering import Renderer
-from schema import descriptor
+from schema import conversation, descriptor
 from starlette.requests import HTTPConnection
 from workflow import Checkpoints, Worker
 
@@ -43,7 +43,12 @@ async def deny_ws(websocket, task_id):
 
 def create_app():
     service = os.getenv("INTERACTIVE_SERVICE", "translate")
-    spec = descriptor(service)
+    adapter = None
+    if service == "search":
+        from adapter import SearchAdapter
+
+        adapter = SearchAdapter.from_env()
+    spec = adapter.descriptor() if adapter else descriptor(service)
     topics = {
         "task_topic": f"{service}.tasks",
         "status_topic": f"{service}.status",
@@ -63,7 +68,7 @@ def create_app():
         policy = os.getenv("INTERACTIVE_WINDOW_SECONDS", "manual").strip().lower()
         window = None if policy == "manual" else float(policy)
         with Checkpoints(directory / f"{service}.sqlite3") as checkpoints:
-            async with SpooltailClient(target, tls=False) as client, Renderer(service) as render:
+            async with SpooltailClient(target, tls=False) as client, Renderer(service, adapter) as render:
                 await client.ping()
                 app.state.client = client
                 worker = SpooltailTaskConsumer(
@@ -102,6 +107,7 @@ def create_app():
             spooltail_ws_url=os.getenv("SPOOLTAIL_WS_URL", "ws://spooltail:7474/ws"),
             authorize_feedback=deny_ws,
             interaction=spec,
+            conversation=conversation(service),
             authorize_interaction=authorize_interaction,
             **topics,
         )
