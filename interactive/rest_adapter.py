@@ -9,10 +9,9 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
+from adapter import MAX_BYTES, PATH, at
 from pydantic import BaseModel, ConfigDict, Field
 from relayna.contracts import InteractionDescriptor
-
-from adapter import MAX_BYTES, PATH, at
 
 CONFIRM = "confirm_external_action"
 RESERVED = {CONFIRM, "parent_task_id", "parent_revision", "parent_service"}

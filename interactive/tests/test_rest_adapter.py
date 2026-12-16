@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 import httpx
-
 from fixture import app
 from rest_adapter import CONFIRM, RestAdapter
 from rest_import import candidate
