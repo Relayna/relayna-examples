@@ -23,7 +23,7 @@ and `.local/spooltail` below, including the broker build path.
 ```sh
 mkdir -p .local
 git clone https://github.com/Relayna/relayna-sdk.git .local/sdk
-git -C .local/sdk checkout feat/conversational-services-v1
+git -C .local/sdk checkout 461b29dabacd3eb151ca606b2f896f3f136a0e6c
 git clone https://github.com/Relayna/relayna-spooltail.git .local/spooltail
 git -C .local/spooltail checkout 9daf4a68aba9cff5054664c093f85c3918f74355
 uv venv --python 3.13

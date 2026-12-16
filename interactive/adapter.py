@@ -9,7 +9,6 @@ from pathlib import Path
 
 import httpx
 from relayna.contracts import InteractionDescriptor
-
 from schema import form, string
 from sources import url_key
 

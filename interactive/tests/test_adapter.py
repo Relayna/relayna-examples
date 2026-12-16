@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 import httpx
-
 from adapter import SearchAdapter
 from fixture import app
 from sources import filter_sources
