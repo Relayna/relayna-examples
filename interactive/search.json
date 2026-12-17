@@ -1,0 +1,13 @@
+{
+  "title": "Search sample sources",
+  "description": "Search an offline collection of synthetic sources by topic, date and language.",
+  "endpoint": "http://fixture:8080/search",
+  "params": {
+    "q": "{query}",
+    "lang": "{language}",
+    "limit": "{limit}",
+    "since": "{published_after}"
+  },
+  "items": "items",
+  "fields": {"title": "title", "url": "url", "snippet": "snippet"}
+}

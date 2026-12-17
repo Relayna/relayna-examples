@@ -1,5 +1,7 @@
 """Opt-in HTTP round trip with a fresh broker, real SDK and disposable checkpoints."""
 
+import asyncio
+import json
 import os
 import secrets
 import socket
@@ -8,19 +10,25 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from service import create_app
 from starlette.websockets import WebSocketDisconnect
 
 
-def wait_for(http, task, status, *, draft=False):
+def wait_for(http, task, status, *, draft=False, content_revision=None):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         response = http.get(f"/status/{task}")
         if response.status_code == 200:
             event = response.json()["event"]
+            if (
+                content_revision
+                and event["meta"].get("conversation", {}).get("content_revision") != content_revision
+            ):
+                time.sleep(0.1)
+                continue
             if event["status"] == status and event["task_id"] == task and (not draft or event.get("result")):
                 return event
         time.sleep(0.1)
@@ -45,6 +53,7 @@ class ServiceTest(unittest.TestCase):
                 "SPOOLTAIL_LISTEN": addr,
                 "SPOOLTAIL_GRPC_LISTEN": target,
                 "SPOOLTAIL_GRPC_TLS": "off",
+                "SPOOLTAIL_WAKE_DEFERRED": "1",
                 "SPOOLTAIL_DATA": str(root / "broker"),
             },
             stdout=subprocess.DEVNULL,
@@ -72,6 +81,8 @@ class ServiceTest(unittest.TestCase):
                     "INTERACTIVE_SERVICE": "translate",
                     "TRANSLATION_KEY_FILE": "",
                     "INTERACTIVE_SUMMARY_CELL_IMAGE": "",
+                    "SUMMARY_KEY_FILE": "",
+                    "INTERACTIVE_FILTER_CELL_IMAGE": "",
                 },
             )
         )
@@ -160,6 +171,7 @@ class ServiceTest(unittest.TestCase):
             approval = {
                 "interaction_id": "reply",
                 "action": "approve",
+                "expected_revision": 0,
                 "input": {"approved": True},
                 "question_id": event["meta"]["interaction"]["question"]["id"],
             }
@@ -167,3 +179,141 @@ class ServiceTest(unittest.TestCase):
             result = wait_for(http, child, "completed")
             self.assertEqual(result["result"]["text"], "- [French] bonjour monde.")
             self.assertEqual(result["meta"]["interaction"], dict(lineage, revision=1, allowed_actions=[]))
+
+    def test_search_and_filter_complete_without_a_manual_draft(self):
+        os.environ["INTERACTIVE_WINDOW_SECONDS"] = "manual"
+        first = {"title": "EV", "url": "https://News.test/news?utm_campaign=one", "snippet": "Thailand"}
+        sources = [first, dict(first, url="https://news.test/news#ref")]
+        os.environ["INTERACTIVE_SERVICE"] = "search"
+        payload = {"query": "EV", "language": "en", "limit": 2, "published_after": "2026-01-01"}
+        with (
+            patch("adapter.SearchAdapter.search", new=AsyncMock(return_value=sources)) as search,
+            TestClient(create_app(), headers=self.auth) as http,
+        ):
+            self.assertEqual(http.get("/healthz").json(), {"service": "search"})
+            caps = http.get("/relayna/capabilities").json()
+            self.assertIn("relayna.conversation.v1", caps["feature_flags"])
+            self.assertEqual(caps["conversation"]["strategy"], "reexecute")
+            self.assertEqual(caps["interaction"]["actions"], [])
+            http.post("/tasks", json={"task_id": "search~ev", "payload": payload}).raise_for_status()
+            result = wait_for(http, "search~ev", "completed")["result"]
+            search.assert_awaited_once_with(payload)
+            self.assertEqual(result["sources"], sources)
+            self.assertEqual(json.loads(result["text"]), sources)
+        os.environ["INTERACTIVE_SERVICE"] = "filter"
+        with TestClient(create_app(), headers=self.auth) as http:
+            caps = http.get("/relayna/capabilities").json()
+            self.assertEqual(caps["conversation"]["strategy"], "postprocess")
+            body = {
+                "task_id": "filter~ev",
+                "payload": {
+                    "text": result["text"],
+                    "keyword": "THAI",
+                    "parent_service": "search",
+                    "parent_task_id": "search~ev",
+                    "parent_revision": 0,
+                },
+            }
+            http.post("/tasks", json=body).raise_for_status()
+            event = wait_for(http, "filter~ev", "completed")
+            self.assertEqual(event["result"]["sources"], [first])
+            self.assertEqual(event["meta"]["interaction"]["parent_task_id"], "search~ev")
+            events = http.get("/history/filter~ev").json()["events"]
+            self.assertFalse(any(e.get("result") for e in events[:-1]))
+            self.assertNotIn("finish", json.dumps(events))
+            body = {"task_id": "filter~bad", "payload": {"text": "bad source"}}
+            http.post("/tasks", json=body).raise_for_status()
+            failure = wait_for(http, "filter~bad", "failed")
+            self.assertNotIn("bad source", json.dumps(failure))
+
+    def test_live_message_during_slow_summary_then_supersede(self):
+        import threading
+
+        started, cancelled = threading.Event(), threading.Event()
+
+        async def slow(self, text, bullets):
+            if bullets == 1:
+                return "- Short."
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return "- Old draft."
+
+        os.environ["INTERACTIVE_SERVICE"] = "summarize"
+        os.environ["SUMMARY_KEY_FILE"] = os.environ["INTERACTIVE_AUTH_FILE"]
+        os.environ["INTERACTIVE_WINDOW_SECONDS"] = "manual"
+        task = "summarize~slow"
+        with (
+            patch("rendering.Renderer.model_summary", slow),
+            TestClient(create_app(), headers=self.auth) as http,
+        ):
+            http.post("/tasks", json={"task_id": task, "payload": {"text": "Synthetic."}}).raise_for_status()
+            self.assertTrue(started.wait(5))
+
+            def send(key, text):
+                http.post(
+                    f"/tasks/{task}/interactions",
+                    json={
+                        "interaction_id": key,
+                        "expected_revision": 0,
+                        "action": "message",
+                        "input": {"text": text},
+                    },
+                ).raise_for_status()
+
+            send("why", "How are you summarizing this?")
+            feedback = wait_for(http, task, "feedback")
+            self.assertEqual(feedback["meta"]["conversation"]["reply_to"], "why")
+            self.assertIn("model", feedback["message"])
+            self.assertFalse(cancelled.is_set())
+            send("change", "use 1 bullet")
+            draft = wait_for(http, task, "running", draft=True)
+            self.assertTrue(cancelled.is_set())
+            self.assertEqual(draft["result"]["text"], "- Short.")
+            self.assertEqual(draft["meta"]["conversation"]["content_revision"], 1)
+            self.assertEqual(draft["meta"]["interaction"]["revision"], 1)
+            self.assertNotIn("Old draft", json.dumps(http.get(f"/history/{task}").json()))
+
+    def test_conversation_history_survives_restart_and_restore(self):
+        os.environ["INTERACTIVE_WINDOW_SECONDS"] = "manual"
+        task = "translate~history"
+        route = f"/tasks/{task}/interactions"
+        body = {"task_id": task, "payload": {"text": "Hello.\n\nBank.", "language": "French"}}
+        with TestClient(create_app(), headers=self.auth) as http:
+            http.post("/tasks", json=body).raise_for_status()
+            initial = wait_for(http, task, "running", content_revision=1)
+            history = http.get(f"/history/{task}").json()["events"]
+            prefixes = [
+                e["result"]["text"] for e in history if e["meta"].get("conversation", {}).get("partial")
+            ]
+            self.assertEqual(prefixes, ["[French] bonjour."])
+            command = {
+                "interaction_id": "tone",
+                "action": "message",
+                "input": {"text": "Make paragraph 2 formal"},
+            }
+            self.assertEqual(http.post(route, json=command).status_code, 422)
+            http.post(route, json=dict(command, expected_revision=0)).raise_for_status()
+            second = wait_for(http, task, "running", content_revision=2)
+            self.assertEqual(second["result"]["text"], "[French] bonjour.\n\n[formal] banque.")
+        with TestClient(create_app(), headers=self.auth) as http:
+            restore = {
+                "interaction_id": "restore",
+                "action": "restore",
+                "input": {"content_revision": 1},
+                "expected_revision": 1,
+            }
+            http.post(route, json=restore).raise_for_status()
+            branch = wait_for(http, task, "running", content_revision=3)
+            self.assertEqual(branch["meta"]["conversation"]["parent_content_revision"], 1)
+            self.assertEqual(branch["result"], initial["result"])
+            http.post(
+                route,
+                json={"interaction_id": "done", "action": "finish", "input": {}, "expected_revision": 2},
+            ).raise_for_status()
+            terminal = wait_for(http, task, "completed")
+            self.assertEqual(terminal["meta"]["conversation"]["content_revision"], 3)
+            self.assertEqual(terminal["result"], initial["result"])

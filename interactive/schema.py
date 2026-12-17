@@ -23,7 +23,46 @@ LANGUAGE = string("Target language", 46)  # Leave room for " (formal register)".
 BULLETS = {"type": "integer", "title": "Bullets", "minimum": 1, "maximum": 20, "default": 3}
 
 
+def conversation(service):
+    editable = service in {"translate", "summarize"}
+    return {
+        "version": "1.0",
+        "natural_language": editable,
+        "strategy": {
+            "translate": "incremental",
+            "summarize": "live",
+            "search": "reexecute",
+            "filter": "postprocess",
+        }[service],
+        "streaming": service == "translate",
+        "revisions": editable,
+        "side_effects": "read_only",
+        "output": "text" if editable else "sources",
+    }
+
+
 def descriptor(service):
+    if service == "filter":
+        return {
+            "version": "1.0",
+            "title": "Filter sources",
+            "description": "Remove duplicate URLs and optionally match a keyword.",
+            "input_schema": form(
+                {
+                    "text": string("Sources (JSON array)", 20000),
+                    "limit": {
+                        "type": "integer",
+                        "title": "Limit",
+                        "minimum": 1,
+                        "maximum": 10,
+                        "default": 10,
+                    },
+                    "keyword": string("Keyword"),
+                },
+                ["text"],
+            ),
+            "actions": [],
+        }
     fields = {
         "text": string("Text", 20000),
         "approval": {"type": "boolean", "title": "Require approval", "default": False},
@@ -48,11 +87,11 @@ def descriptor(service):
         ]
     elif service == "summarize":
         title = "Summary"
-        description = "Extract the first sentences as a list of bullets."
+        description = "Summarize text as a list of bullets."
         fields["bullets"] = BULLETS
         actions = [action("set_length", "Set length", bullets=BULLETS)]
     else:
-        raise ValueError("INTERACTIVE_SERVICE must be translate or summarize")
+        raise ValueError("INTERACTIVE_SERVICE must be translate, summarize, search or filter")
 
     return {
         "version": "1.0",
@@ -61,6 +100,12 @@ def descriptor(service):
         "input_schema": form(fields, required),
         "actions": [
             *actions,
+            action("message", "Ask or edit", text=string("Message", 4096)),
+            action(
+                "restore",
+                "Restore snapshot",
+                content_revision={"type": "integer", "title": "Content revision", "minimum": 1},
+            ),
             action("approve", "Approve", approved={"type": "boolean", "title": "Approved"}),
             action("finish", "Finish"),
             action("pause", "Pause"),
