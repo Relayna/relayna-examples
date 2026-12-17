@@ -1,7 +1,8 @@
 # Conversational services
 
 Search a synthetic collection, remove duplicate sources, translate a passage
-and edit a summary. All four services run [the same FastAPI app](service.py).
+and edit a summary. The four built-in services and optional
+[REST operations](ADAPTER.md) run [the same FastAPI app](service.py).
 Search and filter return immediately. Translate and summarize wait for
 Finish by default. Use synthetic input. The broker and SQLite retain task
 content, including previous versions. The default setup needs no provider
@@ -38,6 +39,22 @@ command validation, restart recovery, approval, deadlines and the race
 between a new command and a seal. Gateway, model and Cell calls use
 test doubles.
 
+For typed usage and subscription-based cancellation, switch the local
+preview SDK to the advanced conversation branch. From `interactive/`
+with the virtual environment above active, run the following commands.
+
+```sh
+git -C ../.local/sdk checkout feat/advanced-conversations
+uv pip install --reinstall-package relayna ../.local/sdk
+python -m unittest discover -s tests -p test_streaming.py -v
+```
+
+The streaming tests read synthetic Chat Completions events through HTTPX.
+Expect incremental text for one paragraph, a cache hit after a local edit,
+no token totals when a provider omits counts, and a closed HTTP response
+on cancellation. They use no provider account or live model. The earlier
+SDK still runs the examples and omits usage from public snapshots.
+
 For the full round trip, use a current Rust toolchain and a C compiler.
 Still in `interactive/`, build the pinned broker or set `SPOOLTAIL_BIN` to
 your matching executable.
@@ -48,7 +65,8 @@ SPOOLTAIL_BIN="$PWD/../.local/spooltail/target/debug/spooltail" \
   python -m unittest discover -s tests -v
 ```
 
-Expect all tests to pass. [The HTTP test](tests/test_service.py) starts a
+Expect all tests to pass with the advanced SDK. The earlier SDK skips the
+streamed usage integration test. [The HTTP test](tests/test_service.py) starts a
 disposable broker on loopback and runs all four services with temporary credentials.
 It checks that a second task finishes while the first waits, restarts the
 translation app, answers “Riverbank”, replays the receipt and tests cancellation.
@@ -64,6 +82,10 @@ these values.
 The suite also checks that a slow summary answers a question before an edit
 supersedes it, that `search~ev` completes with two records from a test double
 and that `filter~ev` completes with the first of the two duplicates.
+The advanced test interrupts a blocked response before replacement,
+checks that `summarize~stream` finishes with `- New summary.` and verifies
+the same usage on the draft and terminal event. A custom REST service
+returns only `result.text` and cancels an in-flight request.
 
 ## Run behind Gateway
 
@@ -78,10 +100,11 @@ uvicorn service:app --host 0.0.0.0 --port 8080
 
 | Variable | Value |
 | --- | --- |
-| `INTERACTIVE_SERVICE` | `translate` (default), `summarize`, `search` or `filter` |
+| `INTERACTIVE_SERVICE` | `translate` (default), `summarize`, `search`, `filter`, or a distinct REST service name with `REST_CONFIG` |
 | `INTERACTIVE_AUTH_FILE` | Required file holding that service's raw Gateway upstream bearer token |
 | `INTERACTIVE_STATE_DIR` | Writable persistent directory, default `/state` |
 | `INTERACTIVE_WINDOW_SECONDS` | For translation and summary, default `manual` keeps a draft editable until Finish. A nonnegative number auto-completes after that many seconds from draft readiness. Zero completes immediately. Approval always takes precedence. |
+| `WORKER_WAKE` | Set to `1` only with `SPOOLTAIL_WAKE_DEFERRED=1` on the broker. Park until feedback, cancellation, question expiry or the edit deadline, with a one-hour maximum deferral. The default rechecks parked tasks every second. |
 | `SPOOLTAIL_TARGET` | Private plaintext gRPC endpoint, default `spooltail:7443` |
 | `SPOOLTAIL_WS_URL` | Private broker WebSocket, default `ws://spooltail:7474/ws` |
 
@@ -252,6 +275,77 @@ The offline dictionary marks tone with a label. For long translations, each
 Check `sequence` within a revision and clear old progress on an edit. Only
 complete drafts have content IDs and offer Finish and Restore. With approval
 enabled, draft text, progress and snapshots stay private until approval.
+
+## Restore part of a translation
+
+Start a fresh translation with `{"text":"Hello world.\n\nThanks.","language":"French"}`.
+Use the manual window, wait for a complete draft after each edit and send a
+new interaction ID for each message. Offline, expect the following results.
+
+| Expected interaction revision | Message | Result |
+| --- | --- | --- |
+| 0 | `Give the first paragraph a more executive tone.` | Version 2 starts with `[French] [formal] bonjour monde.` |
+| 1 | `Apply that to the next paragraph` | Version 3 ends with `[formal] merci.` |
+| 2 | `Preview a more casual version` | A sample in the reply. Version 3 and interaction revision 2 stay current. |
+| 2 | `Restore paragraph 2 from version 1` | Version 4 ends with `merci.` and keeps paragraph 1 formal. Its parent is version 3. |
+
+Selective restore copies exact text from the same task and pins it as a
+paragraph replacement. Reset that paragraph to translate it again. The
+worker rejects a restore if the rendered paragraph boundaries no longer
+match the source. A full restore still branches from the selected version.
+Use the Finish action at interaction revision 3 to publish version 4.
+Asking to finish in a message only explains how to confirm it.
+
+Preferences and earlier tones are local to the task and scope. Try
+`Use the previous tone`, `Make it appropriate for the board` or
+`Keep technical terms in English`. Automatic protection covers acronyms,
+mixed-case identifiers and a small vocabulary. Name other terms explicitly.
+For a financial example use `Equity and shares.\n\nEBITDA increased.`.
+After changing the tone, try `Can you put back the opening from v1 without
+changing the rest? Why was equity translated like that?`. The reply uses
+the historical paragraph's settings. Preview samples the selected or first
+paragraph (up to 700 source characters) or a summary using the offline or
+streaming renderer. Approval-gated drafts cannot be previewed.
+
+## Stream a model response
+
+On a translate or summarize instance, mount a provider key file and use
+a trusted OpenAI-compatible HTTPS Chat Completions API with streaming
+usage support. For example, from `interactive/` with the broker, private
+authorization file and state directory already configured, run
+
+```sh
+INTERACTIVE_SERVICE=summarize STREAM_KEY_FILE=/run/secrets/model-key \
+  STREAM_MODEL=gpt-4.1-mini STREAM_INTELLIGENCE=1 \
+  uvicorn service:app --host 0.0.0.0 --port 8080
+```
+
+The default `STREAM_BASE_URL` is `https://api.openai.com/v1`. This mode takes
+precedence over the translation child, summary Cell and `SUMMARY_KEY_FILE`.
+It sends source material to the provider and may incur charges. With
+`STREAM_INTELLIGENCE=1`, the worker can also send questions and published
+excerpts for contextual explanations or suggestions. A model suggestion
+requires a separate user edit, checked against the current revision.
+The same flag enables local questions for ambiguous terms such as
+“equity” or “bank” without clear domain clues, even offline. Answer using
+the current question ID and one of the displayed choices.
+
+Submit a synthetic multi-sentence document and watch `/events/{task_id}`.
+Expect cumulative prefixes during generation, coalesced about every
+80 ms. The final draft has a content revision. An edit closes the old
+stream before the replacement runs. Completed matching fragments can
+be reused within that task. Already dispatched work may still be billed.
+A failed or incomplete response never becomes a complete version.
+
+With the advanced SDK, complete public snapshots include
+`meta.revision_usage` alongside `meta.conversation`. Count each task and
+content revision once, including when Finish repeats it. The worker
+reports rendering time in milliseconds and, when available, the model,
+reused segments and provider input and output tokens. Configure both
+`STREAM_INPUT_USD_PER_MILLION` and `STREAM_OUTPUT_USD_PER_MILLION` at your
+provider's rates for an estimated USD cost. Missing counters or rates
+leave the estimate absent. Read-only questions, standalone previews,
+superseded work and Gateway charges are outside the version estimate.
 
 ## Optional renderers
 

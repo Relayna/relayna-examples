@@ -1,0 +1,19 @@
+{
+  "title": "Prepare report",
+  "description": "Format the supplied material as a report with a title. No document is stored or sent.",
+  "method": "POST",
+  "endpoint": "http://fixture:8080/report",
+  "side_effects": "read_only",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "text": {"type": "string", "minLength": 1, "maxLength": 20000, "title": "Material"},
+      "title": {"type": "string", "minLength": 1, "maxLength": 120, "title": "Title", "default": "Research brief"}
+    },
+    "required": ["text"],
+    "additionalProperties": false
+  },
+  "body": {"document.content": "text", "document.heading": "title"},
+  "result": "document.text",
+  "retries": 1
+}

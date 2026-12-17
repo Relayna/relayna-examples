@@ -1,8 +1,9 @@
 """Synthetic, read-only upstream for local tests and the offline Compose profile."""
 
 from datetime import date
+from typing import Annotated
 
-from fastapi import FastAPI, Query
+from fastapi import Body, FastAPI, HTTPException, Query
 
 app = FastAPI()
 
@@ -36,3 +37,14 @@ def search(
         if since is None or date.fromisoformat(published) >= since
     ]
     return {"items": items[:limit]}
+
+
+@app.post("/report")
+def report(document: Annotated[dict[str, str], Body(embed=True)]):
+    """A deterministic read-only JSON API, separate from the worker."""
+
+    fields = document.get("content", ""), document.get("heading", "")
+    content, heading = (value.strip() for value in fields)
+    if not (0 < len(content) <= 20000 and 0 < len(heading) <= 120):
+        raise HTTPException(422, "Supply a title and report material.")
+    return {"document": {"text": f"# {heading}\n\n{content}"}}

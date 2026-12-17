@@ -7,14 +7,19 @@ import secrets
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi.testclient import TestClient
+from relayna.contracts import ConversationSnapshot
 from service import create_app
 from starlette.websockets import WebSocketDisconnect
+from streaming import Provider
+from test_streaming import BlockedStream, complete, delta
 
 
 def wait_for(http, task, status, *, draft=False, content_revision=None):
@@ -80,6 +85,8 @@ class ServiceTest(unittest.TestCase):
                     "INTERACTIVE_WINDOW_SECONDS": "1",
                     "INTERACTIVE_SERVICE": "translate",
                     "TRANSLATION_KEY_FILE": "",
+                    "STREAM_KEY_FILE": "",
+                    "STREAM_INTELLIGENCE": "",
                     "INTERACTIVE_SUMMARY_CELL_IMAGE": "",
                     "SUMMARY_KEY_FILE": "",
                     "INTERACTIVE_FILTER_CELL_IMAGE": "",
@@ -227,8 +234,6 @@ class ServiceTest(unittest.TestCase):
             self.assertNotIn("bad source", json.dumps(failure))
 
     def test_live_message_during_slow_summary_then_supersede(self):
-        import threading
-
         started, cancelled = threading.Event(), threading.Event()
 
         async def slow(self, text, bullets):
@@ -317,3 +322,150 @@ class ServiceTest(unittest.TestCase):
             terminal = wait_for(http, task, "completed")
             self.assertEqual(terminal["meta"]["conversation"]["content_revision"], 3)
             self.assertEqual(terminal["result"], initial["result"])
+
+    @unittest.skipUnless(
+        "usage" in ConversationSnapshot.model_fields, "requires the advanced conversation SDK"
+    )
+    def test_stream_edit_closes_blocked_response_before_replacement_and_keeps_usage(self):
+        os.environ.update(
+            STREAM_KEY_FILE=os.environ["INTERACTIVE_AUTH_FILE"],
+            WORKER_WAKE="1",
+            INTERACTIVE_WINDOW_SECONDS="manual",
+            INTERACTIVE_SERVICE="summarize",
+            STREAM_INPUT_USD_PER_MILLION="1",
+            STREAM_OUTPUT_USD_PER_MILLION="5",
+        )
+        blocked = BlockedStream()
+        replaced = threading.Event()
+
+        def request(req):
+            body = json.loads(req.content)
+            data = json.loads(body["messages"][1]["content"])
+            if data["bullets"] == 3:
+                return httpx.Response(200, stream=blocked)
+            if blocked.closed:
+                replaced.set()
+            return httpx.Response(200, content=delta("- New") + complete(" summary."))
+
+        def configure(provider, key_file):
+            provider.client = httpx.AsyncClient(
+                base_url="https://model.test/", transport=httpx.MockTransport(request)
+            )
+            provider.model = "test"
+            provider.rates = 1, 5
+
+        task = "summarize~stream"
+        with (
+            patch.object(Provider, "__init__", configure),
+            TestClient(create_app(), headers=self.auth) as http,
+        ):
+            self.assertTrue(http.get("/relayna/capabilities").json()["conversation"]["streaming"])
+            http.post("/tasks", json={"task_id": task, "payload": {"text": "Source."}}).raise_for_status()
+            partial = wait_for(http, task, "running", draft=True)
+            self.assertEqual(partial["result"], {"text": "Old"})
+            self.assertTrue(partial["meta"]["conversation"]["partial"])
+            self.assertNotIn("revision_usage", partial["meta"])
+            route = f"/tasks/{task}/interactions"
+            http.post(
+                route,
+                json={
+                    "interaction_id": "short",
+                    "expected_revision": 0,
+                    "action": "message",
+                    "input": {"text": "use 1 bullet"},
+                },
+            ).raise_for_status()
+            self.assertTrue(replaced.wait(3))
+            draft = wait_for(http, task, "running", content_revision=1)
+            self.assertEqual(draft["result"], {"text": "- New summary."})
+            self.assertEqual(draft["meta"]["interaction"]["revision"], 1)
+            usage = draft["meta"]["revision_usage"]
+            self.assertEqual(usage["estimated_cost_usd"], 0.00003)
+            http.post(
+                route,
+                json={
+                    "interaction_id": "finish",
+                    "expected_revision": 1,
+                    "action": "finish",
+                    "input": {},
+                },
+            ).raise_for_status()
+            terminal = wait_for(http, task, "completed")
+            self.assertEqual(terminal["meta"]["revision_usage"], usage)
+            history = http.get(f"/history/{task}").json()["events"]
+            self.assertNotIn("Old", json.dumps(history[history.index(partial) + 1 :]))
+
+            # The same provider must produce no visible partials or usage until approval.
+            private = "summarize~private"
+            http.post(
+                "/tasks",
+                json={
+                    "task_id": private,
+                    "payload": {
+                        "text": "Source.",
+                        "bullets": 1,
+                        "approval": True,
+                    },
+                },
+            ).raise_for_status()
+            question = wait_for(http, private, "waiting_for_approval")
+            events = http.get(f"/history/{private}").json()["events"]
+            self.assertNotIn("New", json.dumps(events))
+            self.assertNotIn("revision_usage", json.dumps(events))
+            http.post(
+                f"/tasks/{private}/interactions",
+                json={
+                    "interaction_id": "ok",
+                    "expected_revision": 0,
+                    "action": "approve",
+                    "question_id": question["meta"]["interaction"]["question"]["id"],
+                    "input": {"approved": True},
+                },
+            ).raise_for_status()
+            approved = wait_for(http, private, "completed")
+            self.assertEqual(approved["meta"]["revision_usage"]["output_tokens"], 4)
+
+    def test_custom_rest_service_forwards_only_inputs_and_cancels_in_flight(self):
+        os.environ.update(
+            INTERACTIVE_SERVICE="custom-report",
+            WORKER_WAKE="1",
+            REST_CONFIG=str(Path(__file__).resolve().parents[1] / "rest.json"),
+        )
+        started, closed = threading.Event(), threading.Event()
+
+        async def execute(payload, *, task_id):
+            if task_id == "custom-report~slow":
+                started.set()
+                try:
+                    await asyncio.sleep(30)
+                finally:
+                    closed.set()
+            if payload["text"] == "fail":
+                raise RuntimeError("private upstream data")
+            return "Report text"
+
+        with (
+            patch("rest_adapter.RestAdapter.execute", side_effect=execute) as adapter,
+            TestClient(create_app(), headers=self.auth) as http,
+        ):
+            task = "custom-report~ready"
+            payload = {
+                "text": "Synthetic",
+                "parent_service": "translate",
+                "parent_task_id": "translate~before",
+                "parent_revision": 1,
+            }
+            http.post("/tasks", json={"task_id": task, "payload": payload}).raise_for_status()
+            result = wait_for(http, task, "completed")
+            self.assertEqual(result["result"], {"text": "Report text"})
+            self.assertNotIn("conversation", result["meta"])
+            adapter.assert_awaited_once_with({"text": "Synthetic"}, task_id=task)
+            failed = "custom-report~failed"
+            http.post("/tasks", json={"task_id": failed, "payload": {"text": "fail"}}).raise_for_status()
+            self.assertNotIn("private upstream", json.dumps(wait_for(http, failed, "failed")))
+            slow = "custom-report~slow"
+            http.post("/tasks", json={"task_id": slow, "payload": payload}).raise_for_status()
+            self.assertTrue(started.wait(3))
+            http.post(f"/tasks/{slow}/cancel").raise_for_status()
+            self.assertTrue(closed.wait(3))
+            wait_for(http, slow, "cancelled")

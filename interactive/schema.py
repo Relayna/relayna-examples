@@ -23,7 +23,7 @@ LANGUAGE = string("Target language", 46)  # Leave room for " (formal register)".
 BULLETS = {"type": "integer", "title": "Bullets", "minimum": 1, "maximum": 20, "default": 3}
 
 
-def conversation(service):
+def conversation(service, *, streaming=False):
     editable = service in {"translate", "summarize"}
     return {
         "version": "1.0",
@@ -34,7 +34,7 @@ def conversation(service):
             "search": "reexecute",
             "filter": "postprocess",
         }[service],
-        "streaming": service == "translate",
+        "streaming": service == "translate" or (service == "summarize" and streaming),
         "revisions": editable,
         "side_effects": "read_only",
         "output": "text" if editable else "sources",
