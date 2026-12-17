@@ -38,6 +38,7 @@ Fix the input here before building an image or publishing work.
 | --- | --- | --- |
 | Deploy’s default SDK service, through Gateway or directly | [Set up a stack](local-stack.md) and [submit a task](task-client.md) | `event.result.echo` holds your input, even if it contains `text`. |
 | Your local Python process, with a lease from Spooltail | [Run a native worker](worker.md) | `result` holds the counts and `history` lists status events. |
+| Standard, interactive and conversational services on Spooltail or RabbitMQ with Redis | [Run portable services](portable-services.md) | Review publishes the submitted text only after approval. |
 | A workload image supervised by the SDK on a Cell host | [Check the image and launch it in Cell](cell.md) | The image prints counts. The supervisor reports `event.result` and `event.meta.cell`. |
 
 Use synthetic data throughout. Arguments can remain in shell history, the

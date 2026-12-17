@@ -42,6 +42,14 @@ def conversation(service, *, streaming=False):
 
 
 def descriptor(service):
+    if service == "review":
+        return {
+            "version": "1.0",
+            "title": "Review text",
+            "description": "Release the original text only after explicit approval.",
+            "input_schema": form({"text": string("Text", 20000)}, ["text"]),
+            "actions": [action("approve", "Approve", approved={"type": "boolean", "title": "Approved"})],
+        }
     if service == "filter":
         return {
             "version": "1.0",
@@ -91,7 +99,7 @@ def descriptor(service):
         fields["bullets"] = BULLETS
         actions = [action("set_length", "Set length", bullets=BULLETS)]
     else:
-        raise ValueError("INTERACTIVE_SERVICE must be translate, summarize, search or filter")
+        raise ValueError("Unknown INTERACTIVE_SERVICE")
 
     return {
         "version": "1.0",

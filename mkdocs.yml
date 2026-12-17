@@ -34,6 +34,7 @@ nav:
   - Start a local stack: local-stack.md
   - Submit and verify a task: task-client.md
   - Run a native worker: worker.md
+  - Run portable services: portable-services.md
   - Run the workload in Cell: cell.md
   - Source on GitHub: https://github.com/Relayna/relayna-examples
 plugins:

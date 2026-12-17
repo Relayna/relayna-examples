@@ -1,5 +1,10 @@
 # Conversational services
 
+For the opt-in **portable preview**, follow the [setup, HTTP contract and
+broker tests](../docs/portable-services.md). It runs this app on Spooltail
+or RabbitMQ with Redis and adds a standard report and an approval-only
+review. The instructions below use the original Spooltail stack.
+
 Search a synthetic collection, remove duplicate sources, translate a passage
 and edit a summary. The four built-in services and optional
 [REST operations](ADAPTER.md) run [the same FastAPI app](service.py).
