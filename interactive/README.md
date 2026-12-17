@@ -29,9 +29,9 @@ and `.local/spooltail` below, including the broker build path.
 ```sh
 mkdir -p .local
 git clone https://github.com/Relayna/relayna-sdk.git .local/sdk
-git -C .local/sdk checkout 461b29dabacd3eb151ca606b2f896f3f136a0e6c
+git -C .local/sdk checkout 0743c8085b3e46987d66914d5cf077544faa2601
 git clone https://github.com/Relayna/relayna-spooltail.git .local/spooltail
-git -C .local/spooltail checkout 9daf4a68aba9cff5054664c093f85c3918f74355
+git -C .local/spooltail checkout 58f385334962045d765505ef748c3bb5a679ad77
 uv venv --python 3.13
 uv pip install .local/sdk .local/spooltail/python -r interactive/requirements.txt
 . .venv/bin/activate
@@ -44,13 +44,10 @@ command validation, restart recovery, approval, deadlines and the race
 between a new command and a seal. Gateway, model and Cell calls use
 test doubles.
 
-For typed usage and subscription-based cancellation, switch the local
-preview SDK to the advanced conversation branch. From `interactive/`
-with the virtual environment above active, run the following commands.
+The SDK 1.18.0 checkout includes typed usage and subscription-based cancellation.
+To isolate the streaming tests, run this command from `interactive/`.
 
 ```sh
-git -C ../.local/sdk checkout feat/advanced-conversations
-uv pip install --reinstall-package relayna ../.local/sdk
 python -m unittest discover -s tests -p test_streaming.py -v
 ```
 
@@ -388,5 +385,5 @@ superseded work and Gateway charges are outside the version estimate.
 - To isolate filtering instead of using the local processor, mount the same
   launcher and socket on `filter` and set `INTERACTIVE_FILTER_CELL_IMAGE` to
   `relayna-conversation/filter-cell:v2`. Build the image following the
-  [Cell filter guide](https://github.com/Relayna/relayna-cell/tree/228910449e62f76470259caa3f018c0af16bde8b/examples/conversation-filter).
+  [Cell filter guide](https://github.com/Relayna/relayna-cell/tree/7f19aafa2b86cc11966fea838ae3490f4024aefd/examples/conversation-filter).
   Only `text`, `limit` and the optional `keyword` reach the workload.

@@ -17,21 +17,22 @@ approve the original task.
 These are read-only examples with graceful cancellation. Search and filter
 have no edit actions. Use Deploy's private fixture for search and report
 and set `REST_CONFIG` to the path of `interactive/rest.json` for report.
-The [adapter guide](https://github.com/Relayna/relayna-examples/blob/feat/portable-services/interactive/ADAPTER.md)
+The [adapter guide](https://github.com/Relayna/relayna-examples/blob/main/interactive/ADAPTER.md)
 explains the mappings. Use synthetic inputs. The broker, Redis and SQLite
 can retain the original material even when public results are withheld.
 
 ## Install the preview
 
-From the root of the Examples `feat/portable-services` checkout, use Git,
-uv and Python 3.13. The SDK preview branch supplies `RelaynaService` and
+From the root of the Examples 0.1.0 checkout, use Git,
+uv and Python 3.13. SDK 1.18.0 supplies `RelaynaService` and
 `FeedbackPendingError`. The ordinary [worker](worker.md) keeps its release
 pins. Without `INTERACTIVE_PORTABLE=1`, the existing conversational stack
 continues to use its native Spooltail router and checkpoint files.
 
 ```sh
 mkdir -p .local
-git clone --branch feat/portable-services https://github.com/Relayna/relayna-sdk.git .local/sdk
+git clone https://github.com/Relayna/relayna-sdk.git .local/sdk
+git -C .local/sdk checkout 0743c8085b3e46987d66914d5cf077544faa2601
 uv venv --python 3.13
 . .venv/bin/activate
 uv pip install .local/sdk -r interactive/requirements.txt
@@ -43,13 +44,13 @@ a live queue or switch the backend under running tasks.
 
 ### Spooltail (preview default)
 
-Install the optional client. For a disposable local broker, use a Rust
+Install the optional Spooltail 0.1.0 client. The broker and client must both support deferred settlement. For a disposable local broker, use a Rust
 toolchain and C compiler. Run the broker in a separate terminal from the
 Examples root. Pick unused loopback ports and a fresh data directory.
 
 ```sh
 git clone https://github.com/Relayna/relayna-spooltail.git .local/spooltail
-git -C .local/spooltail checkout ab97cbfb452300d3174d6644e8d2054ec8efb714
+git -C .local/spooltail checkout 58f385334962045d765505ef748c3bb5a679ad77
 uv pip install .local/spooltail/python
 cargo build --locked --manifest-path .local/spooltail/Cargo.toml
 SPOOLTAIL_DATA="$PWD/.local/broker" SPOOLTAIL_LISTEN=127.0.0.1:17474 \
@@ -179,9 +180,9 @@ print([(e["task_id"], e["status"], e.get("result")) for e in events])
 ## HTTP contract and recovery
 
 Use `GET /openapi.json` on the running instance for its route schemas.
-The [SDK OpenAPI contract](https://github.com/Relayna/relayna-protocol/blob/feat/portable-services/contracts/v1.0/openapi.yaml)
-and [Gateway OpenAPI contract](https://github.com/Relayna/relayna-protocol/blob/feat/portable-services/contracts/v1.0/gateway.openapi.yaml)
-describe both sides of the proxy. The [developer guide](https://github.com/Relayna/relayna-protocol/blob/feat/portable-services/docs/portable-services.md)
+The [SDK OpenAPI contract](https://github.com/Relayna/relayna-protocol/blob/main/contracts/v1.0/openapi.yaml)
+and [Gateway OpenAPI contract](https://github.com/Relayna/relayna-protocol/blob/main/contracts/v1.0/gateway.openapi.yaml)
+describe both sides of the proxy. The [developer guide](https://github.com/Relayna/relayna-protocol/blob/main/docs/portable-services.md)
 shows how to port another handler.
 Discover forms and actions with `GET /relayna/capabilities`. Opt in only
 when both `relayna.service.v1` and `service_profile` are present. The profile
@@ -204,7 +205,7 @@ actions and the task's current `allowed_actions` together.
 For translation and summary, send edits and `finish` with the current
 `expected_revision`. A snapshot's `meta.conversation.content_revision`
 identifies content separately from the command revision. A restore creates
-a new snapshot. See the [edit and restore examples](https://github.com/Relayna/relayna-examples/blob/feat/portable-services/interactive/README.md#ask-edit-and-compare).
+a new snapshot. See the [edit and restore examples](https://github.com/Relayna/relayna-examples/blob/main/interactive/README.md#ask-edit-and-compare).
 
 For follow-ups, use a fresh qualified child ID and copy the approved,
 completed parent's `result.text` into the child's declared text input.
@@ -236,7 +237,7 @@ source filtering and cancellation in every mode. For a native-free check,
 run the same command with `PORTABLE_TEST_BACKENDS=rabbitmq_redis` in a
 fresh base environment. This also guards against native imports.
 
-The [Deploy preview](https://github.com/Relayna/relayna-deploy/tree/feat/portable-services)
+The [Deploy preview](https://github.com/Relayna/relayna-deploy/tree/main)
 uses `profiles/portable.compose.yaml` with the portable profile and defaults
 all six registrations to Spooltail. The extra `portable-rabbit.compose.yaml`
 overlay is for isolated tests. Select `PORTABLE_BACKEND=rabbitmq_redis` or
