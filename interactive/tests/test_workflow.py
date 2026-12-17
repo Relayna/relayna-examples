@@ -9,7 +9,7 @@ from relayna.spooltail import SpooltailFeedback, SpooltailTaskContext
 from relayna_spooltail import FeedbackPendingError
 from rendering import Renderer
 from schema import descriptor
-from workflow import Checkpoints, Worker
+from workflow import Checkpoints, Report, Worker
 
 
 def edit(key, action, data=None, **extra):
@@ -26,6 +26,7 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
             self.store,
             Renderer("translate"),
             window=35,
+            pending_error=FeedbackPendingError,
             latest=AsyncMock(return_value=None),
         )
         self.events = []
@@ -46,6 +47,50 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
 
     def decisions(self):
         return [e["meta"]["interaction"] for e in self.events if e["status"] == "feedback"]
+
+    async def test_report_redelivery_uses_saved_result_without_feedback(self):
+        self.task.payload = {"text": "Synthetic sample"}
+        render = AsyncMock(return_value="Saved report")
+        # The report accepts text and declares no actions.
+        spec = dict(descriptor("review"), actions=[])
+        report = Report(spec, self.store, render)
+        failed = self.context()
+        failed.publish_status.side_effect = ConnectionError
+        with self.assertRaises(ConnectionError):
+            await report(self.task, failed)
+        retry = self.context()
+        await report(self.task, retry)
+        self.assertEqual(self.events[-1]["result"], {"text": "Saved report"})
+        render.assert_awaited_once()
+        retry.feedback_history.assert_not_awaited()
+        retry.seal_feedback.assert_not_awaited()
+        self.task.payload["text"] = "Different input"
+        with self.assertRaises(ValueError):
+            await report(self.task, retry)
+
+    async def test_review_expiry_never_renders_or_releases_text(self):
+        self.task.payload = {"text": "Unpublished input"}
+        render = AsyncMock()
+        worker = Worker(
+            descriptor("review"),
+            self.store,
+            render,
+            window=0,
+            review=True,
+            pending_error=FeedbackPendingError,
+            latest=AsyncMock(),
+        )
+        await worker(self.task, self.context())
+        state = self.store.load("demo")
+        self.assertIsNone(state.draft)
+        state.question["expires_at"] = "2000-01-01T00:00:00Z"
+        self.store.save("demo", state)
+        approve = edit("late", "approve", {"approved": True}, question_id=state.question["id"])
+        await worker(self.task, self.context(approve))
+        self.assertEqual(self.decisions()[-1]["reason"], "question_expired")
+        self.assertEqual(self.events[-1]["status"], "failed")
+        self.assertNotIn(self.task.payload["text"], json.dumps(self.events))
+        render.assert_not_awaited()
 
     async def test_manual_finish_requires_a_visible_current_draft_and_seals_once(self):
         self.worker.window = None
@@ -150,7 +195,12 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
     async def test_approval_is_bound_to_the_current_revision_and_never_leaks_a_draft(self):
         self.task.payload = {"text": "One. Two. Three.", "approval": True}
         worker = Worker(
-            descriptor("summarize"), self.store, Renderer("summarize"), window=0, latest=AsyncMock()
+            descriptor("summarize"),
+            self.store,
+            Renderer("summarize"),
+            window=0,
+            pending_error=FeedbackPendingError,
+            latest=AsyncMock(),
         )
         await worker(self.task, self.context())
         self.assertNotIn("finish", self.events[-1]["meta"]["interaction"]["allowed_actions"])
@@ -327,7 +377,14 @@ class WorkflowTest(unittest.IsolatedAsyncioTestCase):
     async def test_summary_restore_does_not_reexecute_the_model(self):
         self.task.payload = {"text": "One. Two. Three."}
         render = Renderer("summarize")
-        worker = Worker(descriptor("summarize"), self.store, render, window=None, latest=AsyncMock())
+        worker = Worker(
+            descriptor("summarize"),
+            self.store,
+            render,
+            window=None,
+            pending_error=FeedbackPendingError,
+            latest=AsyncMock(),
+        )
         await worker(self.task, self.context())
         await worker(self.task, self.context(edit("short", "message", {"text": "use 1 bullet"})))
         self.assertEqual(self.events[-1]["result"]["text"], "- One.")

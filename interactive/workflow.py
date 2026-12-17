@@ -18,7 +18,6 @@ from relayna.contracts import (
     InteractionMeta,
     InteractionRejected,
 )
-from relayna_spooltail import FeedbackPendingError
 from rendering import RenderError, checked_text
 from schema import TONES, conversation
 
@@ -60,6 +59,7 @@ class State:
     last_edit: dict = field(default_factory=dict)
     ambiguity: str | None = None
     instant: bool = False
+    review: bool = False
 
     @property
     def parent(self):
@@ -69,6 +69,8 @@ class State:
     def phase(self):
         if self.failure or self.approved or self.finished:
             return "finalizing"
+        if self.review:
+            return "waiting_for_approval"
         if self.instant:
             return "running"
         if self.paused:
@@ -87,7 +89,9 @@ class State:
             "expires_at": datetime.fromtimestamp(time.time() + 300, UTC).isoformat(),
         }
         if self.phase == "waiting_for_approval":
-            self.question["prompt"] = "Approve this revision for release?"
+            self.question["prompt"] = (
+                "Release the submitted text?" if self.review else "Approve this revision for release?"
+            )
         elif self.ambiguity:
             word = self.ambiguity
             self.question.update(prompt=f"Which meaning of “{word}”?", choices=list(SENSES[word]))
@@ -257,13 +261,59 @@ class Checkpoints:
             )
 
 
+class Report:
+    """A one-shot handler. Recover a saved result without repeating the REST call."""
+
+    def __init__(self, spec, checkpoints, render):
+        self.descriptor = InteractionDescriptor.model_validate(spec)
+        self.store = checkpoints
+        self.render = render
+
+    async def __call__(self, task, context):
+        task_id = task.task_id
+        self.descriptor.validate_submission(task_id, task.payload)
+        state = self.store.load(task_id)
+        if state is not None and state.payload != task.payload:
+            raise ValueError("Report checkpoint does not match submission")
+        if state is None:
+            state = State(task.payload.copy())
+            try:
+                state.draft = await self.render(task_id, state)
+            except RenderError as exc:
+                state.failure = str(exc)
+            self.store.save(task_id, state)
+        meta = {"interaction": {"revision": 0, "allowed_actions": [], **state.parent}}
+        if state.failure:
+            await context.publish_status(status="failed", message=state.failure, meta=meta)
+        else:
+            await context.publish_status(status="completed", result={"text": state.draft}, meta=meta)
+
+
 class Worker:
-    def __init__(self, spec, checkpoints, render, window, *, latest, capabilities=None, wake=False):
+    def __init__(
+        self,
+        spec,
+        checkpoints,
+        render,
+        window,
+        *,
+        latest,
+        pending_error,
+        capabilities=None,
+        wake=False,
+        review=False,
+    ):
         if window is not None and (not math.isfinite(window) or window < 0):
             raise ValueError("INTERACTIVE_WINDOW_SECONDS must be manual or finite and nonnegative")
         self.descriptor = InteractionDescriptor.model_validate(spec)
-        self.conversation = capabilities or conversation(render.service, streaming=bool(render.provider))
-        self.instant = not self.conversation["revisions"]
+        self.pending_error = pending_error
+        self.review = review
+        self.conversation = (
+            None
+            if review
+            else (capabilities or conversation(render.service, streaming=bool(render.provider)))
+        )
+        self.instant = not review and not self.conversation["revisions"]
         self.wake = wake
         self.edits = [
             a.name
@@ -286,7 +336,9 @@ class Worker:
             case "waiting_for_input":
                 allowed = ["answer", "pause", "cancel"]
             case "waiting_for_approval":
-                allowed = ["approve", *self.edits, "pause", "cancel"]
+                allowed = (
+                    ["approve", "cancel"] if self.review else ["approve", *self.edits, "pause", "cancel"]
+                )
             case _:
                 allowed = [*self.edits, "pause", "cancel"]
                 if state.draft is not None:
@@ -486,10 +538,12 @@ class Worker:
         state = self.store.load(task_id)
         if state is None:
             self.descriptor.validate_submission(task_id, task.payload)
-            state = State(task.payload.copy(), instant=self.instant)
-            if not self.instant:
+            state = State(task.payload.copy(), instant=self.instant, review=self.review)
+            if not self.instant and not self.review:
                 detect_context(state, self.render.intelligence)
             state.prepare_question()
+        elif self.review != state.review or (self.review and state.payload != task.payload):
+            raise ValueError("Review checkpoint does not match submission")
         elif (
             state.draft
             and not state.content_revision
@@ -569,7 +623,7 @@ class Worker:
         self.store.save(task_id, state)
         try:
             await context.seal_feedback(after=state.cursor)
-        except FeedbackPendingError:
+        except self.pending_error:
             # A command arrived between the last page and the seal. Resolve it on reclaim.
             await context.defer(delay_ms=1000)
             return
@@ -577,6 +631,12 @@ class Worker:
         await context.publish_status(status="finalizing", meta=meta)
         if state.failure:
             await context.publish_status(status="failed", message=state.failure, meta=meta)
+        elif self.review:
+            if not state.approved:
+                raise RuntimeError("Review requires approval")
+            await context.publish_status(
+                status="completed", result={"text": state.payload["text"]}, meta=meta
+            )
         else:
             result = {"text": state.draft}
             if self.conversation["output"] == "sources":
