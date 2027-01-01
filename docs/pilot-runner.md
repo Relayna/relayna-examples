@@ -45,6 +45,12 @@ Only the trusted inference service needs a provider key. Use a synthetic
 goal and test credentials. The goal goes to the model and may remain in
 shell history. Keep credential files outside the checkout.
 
+Use Gateway and SDK checkouts that support shared operation budgets.
+The first grant sets the limit to the number of approved methods and
+counts against that limit. The next grant references that parent and
+requests only its remaining lifetime. Each grant still requires its
+own consent and permits one call. Revoking a parent also blocks its child.
+
 ## Run a goal
 
 Set `GATEWAY` to the test Gateway URL. Set `APP_KEY_FILE` and `OBO_FILE` to
