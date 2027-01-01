@@ -176,7 +176,7 @@ def wake(client, db, read, agent, schedule, planner):
     if schedule["delay"] > 300:
         require(
             time.monotonic() - schedule["approved_tick"] >= schedule["delay"],
-            "Overnight interval has not elapsed",
+            "Scheduled interval has not elapsed",
         )
     for grant in (read, agent):
         require(grant.expires_at.timestamp() >= now + 600, "Insufficient grant lifetime")
@@ -363,7 +363,7 @@ def execute(args, client_factory, planner=None):
         if args.action == "wake":
             require(schedule["phase"] == "waiting", "Already claimed")
             remaining = schedule["due"] - time.time()
-            require(remaining <= 0 or schedule["delay"] <= 300, "Overnight schedule is not due")
+            require(remaining <= 0 or schedule["delay"] <= 300, "Schedule is not due")
             if remaining > 0:
                 time.sleep(remaining)
         with client_factory() as client:
@@ -409,7 +409,7 @@ def main(argv=None, *, client_factory=None, planner=None):
         command.add_argument("--timeout", type=int, default=180, metavar="SECONDS")
     args = parser.parse_args(argv)
     if args.action == "approve":
-        low, high = (3600, 72000) if args.overnight else (1, 300)
+        low, high = (3600, 72000) if args.overnight else (1, 900)
         if not low <= args.delay <= high:
             parser.error(f"Use a delay of {low}–{high} seconds")
     if not 1 <= getattr(args, "timeout", 1) <= 600:

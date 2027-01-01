@@ -348,6 +348,30 @@ class ScenarioTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM delivery").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT count(*) FROM observations").fetchone()[0], 2)
 
+    def test_fifteen_minute_wake_requires_both_clocks_without_sleeping(self):
+        approved = self.cli(*APPROVE[:-1], "900")
+        self.assertEqual(approved["due"] - approved["approved"], 900)
+        self.assertEqual(self.issued[0][1]["expires_in"], 1800)
+        self.assertLessEqual(self.issued[1][1]["expires_in"], 1800)
+        with closing(sqlite3.connect(self.state)) as db, patch.object(scenario, "time") as clock:
+            tick = db.execute("SELECT approved_tick FROM schedule").fetchone()[0]
+            clock.time.return_value = approved["due"] - 1
+            clock.monotonic.return_value = tick + 899
+            self.injected(None, "wake", code=1)
+            clock.sleep.assert_not_called()
+            clock.time.return_value = approved["due"]
+            self.injected(None, "wake", code=1)
+            self.assertEqual(db.execute("SELECT phase,woke FROM schedule").fetchone(), ("waiting", None))
+            self.assertNotIn(self.read["invoke"]["route"], self.calls)
+            clock.monotonic.return_value = tick + 900
+            self.assertEqual(self.injected(None, "wake")["elapsed_seconds"], 900)
+        self.assertEqual(self.calls.count("/v1/tasks"), 1)
+
+    def test_standard_delay_above_fifteen_minutes_is_rejected_before_consent(self):
+        self.cli(*APPROVE[:-1], "901", code=2)
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.calls)
+
     def test_overnight_early_wake_and_clock_jump_do_not_claim(self):
         args = [*APPROVE[:-1], "72000", "--overnight"]
         approved = self.cli(*args)
