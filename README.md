@@ -32,6 +32,8 @@ With the methods preview, [register the API and check discovery](docs/document-m
 on a disposable local Gateway.
 For user delegation, [approve a lookup or a queued summary](docs/delegated-documents.md)
 and check the result after restarting the caller.
+To test a delayed handoff, [schedule both operations and verify one inbox receipt](docs/unattended-documents.md)
+after the approving process exits.
 
 To exercise a write locally, [recover an approved archive operation](docs/effect-recovery.md)
 after a process crash and check the inbox for duplicate receipts.
