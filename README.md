@@ -33,6 +33,9 @@ on a disposable local Gateway.
 For user delegation, [approve a lookup or a queued summary](docs/delegated-documents.md)
 and check the result after restarting the caller.
 
+To exercise a write locally, [recover an approved archive operation](docs/effect-recovery.md)
+after a process crash and check the inbox for duplicate receipts.
+
 ## Follow a task
 
 | Goal | Run from this checkout | What to verify |
