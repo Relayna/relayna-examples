@@ -30,6 +30,8 @@ Python 3.13 and uv. Send `{"document_id":"doc-7"}` to `POST /metadata` and
 expect `{"title":"Lunar garden"}`. This synchronous lookup needs no broker.
 With the methods preview, [register the API and check discovery](docs/document-metadata.md#check-discovery-through-gateway)
 on a disposable local Gateway.
+For user delegation, [approve a lookup or a queued summary](docs/delegated-documents.md)
+and check the result after restarting the caller.
 
 ## Follow a task
 
