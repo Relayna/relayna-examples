@@ -20,13 +20,15 @@ uv run --no-project --python 3.13 --with ../relayna-sdk \
 The tests use separate CLI processes and a loopback server with scripted
 Gateway responses. They check the due time, exact selection, missing
 receipts, checkpoint evidence, cursor gaps, duplicate delivery and
-revocation. They make no model calls. Run the scenario below to test an
-actual deployment.
+revocation. The overnight tests use controlled clocks. The planner tests
+supply scripted decisions without making model calls. Use the deployment
+steps below for actual elapsed time and isolated inference.
 
 ## Prepare a disposable deployment
 
 Follow [delegated documents](delegated-documents.md) to install the SDK,
-prepare the upstream services and register both methods. Expose both
+prepare the upstream services and register both methods. Use Gateway
+and SDK versions that support shared operation budgets. Expose both
 methods on the first page of the synthetic user's catalog. Set
 `DELAY_SECONDS=8` and `CHECKPOINT_PAUSE_SECONDS=30` on the trusted worker
 so that delayed work and the prelaunch checkpoint are observable. A live
@@ -65,9 +67,25 @@ documents approve --read demo.document.metadata@1 \
 
 Expect `scheduled`, a qualified task ID and a Unix due time. The
 caller exits without invoking either service. The owner-only SQLite file
-contains the due time and two private, single-use, 30-minute grant
-handles. Protect the directory across process restarts. The example
+contains the due time and two private, single-use grant handles. The
+lookup starts a two-operation budget with a 30-minute lifetime. The
+summary uses the second slot and inherits the earlier expiry. Issuance
+consumes both slots even before dispatch. Each method requires its own
+approval. Protect the directory across process restarts. The example
 never writes the user token, app key or summary text to the database.
+
+To check enforcement before either service runs, explicitly consent to
+a probe that attempts to issue one extra lookup grant under the same root.
+
+```sh
+documents verify-budget --consent-probe
+```
+
+Expect `budget_exhausted: true`. The probe requires an HTTP 403 from grant
+issuance and live authorization for both originals before and after the
+denial. If the extra grant succeeds, the probe revokes it and fails. It
+never invokes the extra lookup. Continue the approved schedule with
+separate processes.
 
 ```sh
 documents wake
@@ -79,6 +97,43 @@ the title and submits the summary. It reports `submitted` and
 `title_verified: true`. The second waits for `checkpointed` and prints
 the attempt ID. The local delay accepts 1–300 seconds. Status polling
 defaults to 180 seconds and accepts `--timeout` values from 1 to 600.
+
+## Schedule an overnight run with Pilot Runner
+
+For a separate run, use a fresh state file in the shell function and
+prepare the [isolated Pilot Runner](pilot-runner.md). The two flags below
+are independent. Omit `--planner` to use the fixed order, or omit
+`--overnight` and use a short delay to check the planner immediately.
+
+```sh
+documents approve --read demo.document.metadata@1 \
+  --summary demo.document.summary@3 --document-id doc-7 \
+  --overnight --delay 43200 --planner
+```
+
+The example records the approval time after both grants arrive. The
+overnight delay accepts 3,600–72,000 seconds. The root requests the
+delay plus one hour. The child requests at most the remaining root
+lifetime. Both must leave at least ten minutes at wake. The approving
+process exits. Keep the same trusted host running so its monotonic clock
+continues across processes. Arrange a separate invocation of
+`documents wake` at or after the printed Unix due time. The application
+does not start a background scheduler.
+
+An early overnight wake exits with code 1 before claiming the schedule.
+Both wall time and the monotonic clock must show the requested interval.
+The successful wake reports `elapsed_seconds` and checks both original
+grants. The operator must supply fresh user credentials for the same
+application and actor. Wake never mints replacement grants.
+
+With `--planner`, the supervisor asks a fresh Cell to choose each action
+from the remaining approved methods. Either method can run first. The
+planner sees only the synthetic title or a queued marker as an observation.
+Continue with `documents checkpoint` and the recovery steps below. Once
+the summary is ready, a third decision must select `finish` before delivery.
+The CLI reports the action, Cell ID and execution ID for each decision.
+It reserves a decision slot before launch. If the outcome is uncertain,
+inspect the original execution. The slot cannot launch a second call.
 
 ## Verify recovery and delivery
 
@@ -102,9 +157,18 @@ Expect `completed`, the original task ID, `gap_recovered: true` and
 `receipts: 1`. The CLI checks exclusive replay, supplies an unknown cursor
 and verifies that the SDK recovers a fresh snapshot and retained history.
 It attempts delivery twice and stores only the task ID and a fingerprint
-of the synthetic result in the inbox. Repeating `finish` reports
-`new_message: false`. Both grants must still authorize every delivery and
-inbox read.
+of the synthetic result in the inbox. In the same SQLite transaction it
+records two distinct delivery IDs, one per operation. Inspect the
+`deliveries` array in the authorized `finish` or `inbox` response.
+Repeating `finish` reports `new_message: false` with the original two
+IDs and reuses the recorded final decision. Both grants must still
+authorize every delivery and inbox read.
+
+For a trusted local integration, `schedule.lookup` and `schedule.summary`
+hold the private SDK handles. The `observations` table records each
+operation ID, completion time and fingerprint. Use only committed
+`delivery` rows to report delivery. A completed operation may still be
+withheld. Keep the database private and use the authorized CLI for reads.
 
 ```sh
 documents revoke
