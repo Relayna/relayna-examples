@@ -38,6 +38,7 @@ Fix the input here before building an image or publishing work.
 | --- | --- | --- |
 | A read-only HTTP service on loopback | [Look up a synthetic document](document-metadata.md) | The response contains only the document title. |
 | A delegated read or isolated agent through Gateway | [Approve a lookup or summary](delegated-documents.md) | A direct title or a queued task with a summary and Cell execution evidence. |
+| An agent selecting delegated methods | [Run Pilot Runner](pilot-runner.md) | The approved title or summary, plus a Cell ID for each decision. |
 | Scheduled work after the caller exits | [Verify an unattended summary](unattended-documents.md) | Checkpoint recovery, replay and a single inbox receipt. |
 | A local archive with the SDK effect handler | [Recover an approved write](effect-recovery.md) | The inbox shows a single receipt after a crash and replay. |
 | Deploy’s default SDK service, through Gateway or directly | [Set up a stack](local-stack.md) and [submit a task](task-client.md) | `event.result.echo` holds your input, even if it contains `text`. |

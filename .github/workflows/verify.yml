@@ -14,6 +14,8 @@ jobs:
           python-version: "3.13"
       - run: python -m compileall -q submit_task.py worker interactive
       - run: python submit_task.py --help
+      - run: python -m pilot_runner --help
+      - run: python -m unittest discover -s tests -p test_pilot_runner.py
       - run: docker build -t relayna-text-agent:verify worker
       - name: Run the Cell workload's input and output contract
         run: |
