@@ -34,6 +34,7 @@ For user delegation, [approve a lookup or a queued summary](docs/delegated-docum
 and check the result after restarting the caller.
 To test a delayed handoff, [schedule both operations and verify one inbox receipt](docs/unattended-documents.md)
 after the approving process exits.
+To let an isolated agent choose its next action, [run Pilot Runner](docs/pilot-runner.md).
 
 To exercise a write locally, [recover an approved archive operation](docs/effect-recovery.md)
 after a process crash and check the inbox for duplicate receipts.
