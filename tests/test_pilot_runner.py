@@ -2,6 +2,7 @@
 
 import asyncio
 import unittest
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as Obj
 from unittest.mock import patch
 
@@ -38,7 +39,13 @@ class Gateway:
         return Obj(items=self.methods, next_cursor=None)
 
     def grant(self, method, payload, **options):
-        return Obj(method=method, payload=payload, secret="private receipt", **options)
+        return Obj(
+            method=method,
+            payload=payload,
+            grant_ref="private-" + method.id,
+            expires_at=datetime.now(UTC) + timedelta(seconds=options["expires_in"]),
+            **options,
+        )
 
     def check(self, grant, stage):
         return self.denied != stage
@@ -83,6 +90,10 @@ class PilotTest(unittest.TestCase):
             "Lunar garden — private summary",
         )
         first, second = self.client.executed
+        self.assertEqual(first.budget, {"max_operations": 2})
+        self.assertEqual(second.budget, {"parent_grant_ref": first.grant_ref})
+        self.assertTrue(0 < second.expires_in <= first.expires_in)
+        self.assertTrue(first.consent and second.consent)
         self.assertEqual(first.task_id, "demo-summary~operation")
         self.assertEqual(second.operation_id, "operation-read")
         self.assertEqual(second.payload, {"document_id": "doc-7"})
@@ -118,6 +129,19 @@ class PilotTest(unittest.TestCase):
             self.scenario(SUMMARY, allowed=TITLE)
         self.assertFalse(self.client.executed)
         self.assertNotIn(SUMMARY, self.snapshots[0]["available"])
+
+    def test_single_operation_budget(self):
+        self.scenario(READ, "finish", allowed=TITLE)
+        self.assertEqual(self.client.executed[0].budget, {"max_operations": 1})
+
+    def test_expired_parent_cannot_authorize_child(self):
+        def expire():
+            self.client.executed[0].expires_at = datetime.now(UTC)
+            return SUMMARY
+
+        with self.assertRaises(PermissionError):
+            self.scenario(READ, expire)
+        self.assertEqual(len(self.client.executed), 1)
 
     def test_malformed_or_premature_actions(self):
         for bad in (

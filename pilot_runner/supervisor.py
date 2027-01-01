@@ -1,6 +1,7 @@
 """Trusted control loop for two read-only document capabilities."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from .plan import READ, SUMMARY, TITLES, action, state
 
@@ -82,6 +83,13 @@ def catalog(methods, allowed):
     return result
 
 
+def child_lifetime(parent):
+    remaining = int((parent.expires_at - datetime.now(UTC)).total_seconds())
+    if remaining < 1:
+        raise PermissionError("Parent grant expired")
+    return remaining
+
+
 def run(
     client,
     approval,
@@ -128,11 +136,17 @@ def run(
 
         method = tools[name]
         payload = {"document_id": approval.document}
+        root = next(iter(grants.values()), None)
         grant = client.grant(
             method,
             payload,
             consent=True,
-            expires_in=360,
+            expires_in=360 if root is None else child_lifetime(root),
+            budget=(
+                {"max_operations": len(approval.allowed)}
+                if root is None
+                else {"parent_grant_ref": str(root.grant_ref)}
+            ),
             operation_id=operation + ("-read" if name == READ else "-summary"),
             task_id=method.service + "~" + operation if name == SUMMARY else None,
         )

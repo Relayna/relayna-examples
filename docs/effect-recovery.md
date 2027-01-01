@@ -91,3 +91,54 @@ insert with a database trigger, remove a receipt or checkpoint, and
 check cancellation, expiry and revocation around the commit boundary.
 The local fixture assumes a trusted database and a single operator.
 It does not authenticate a reviewer or prove distributed delivery.
+
+## Lose an HTTP response after a filesystem write
+
+Use the same environment to run the external destination tests.
+
+```sh
+python -m unittest discover -s tests -p test_http_archive.py -v
+```
+
+These tests start a separate authenticated loopback HTTP server and restart
+both processes. The destination accepts only revision `1` of the synthetic
+`doc-7` archive request. It syncs a private file, links it under the SDK
+request key without overwriting any receipt and syncs the directory. It
+then drops the HTTP response. The worker exits with code 75. A new worker
+uses GET to reconcile the original key, operation and document. The tests
+check that a missing receipt produces `outcome_unknown` without another PUT,
+that a revoked request cannot reconcile, and that an unauthorized caller
+cannot read or write the archive.
+
+To repeat manually, use the private directory created above. Keep the
+directory on a local filesystem that supports hard links. Choose an unused
+port and start the server in the background.
+
+```sh
+python -c 'import secrets; print(secrets.token_hex(24))' > "$work/archive.key"
+python archive_service.py --directory "$work/files" --port 23881 \
+  --key-file "$work/archive.key" --drop-reply &
+archive_pid=$!
+function http_archive() {
+  python effect_recovery.py "$work/http.db" --archive-port 23881 \
+    --archive-key-file "$work/archive.key" "$@"
+}
+http_archive create
+```
+
+Wait for the server to print its port. Review the operation from `create`
+and substitute its ID below.
+
+```sh
+http_archive approve '<operation ID>' 1 doc-7
+http_archive crash || test "$?" -eq 75
+http_archive run
+http_archive run
+http_archive inbox
+http_archive revoke
+kill "$archive_pid"
+```
+
+Expect one PUT, one GET and one inbox receipt. The archive file lives
+outside the worker database. Approval and revocation still use the local
+fixture. Use only disposable data on a trusted loopback host.
