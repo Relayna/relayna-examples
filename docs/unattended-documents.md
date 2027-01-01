@@ -20,7 +20,7 @@ uv run --no-project --python 3.13 --with ../relayna-sdk \
 The tests use separate CLI processes and a loopback server with scripted
 Gateway responses. They check the due time, exact selection, missing
 receipts, checkpoint evidence, cursor gaps, duplicate delivery and
-revocation. The overnight tests use controlled clocks. The planner tests
+revocation. The timing tests use controlled clocks. The planner tests
 supply scripted decisions without making model calls. Use the deployment
 steps below for actual elapsed time and isolated inference.
 
@@ -95,8 +95,21 @@ documents checkpoint
 The first process waits until due, claims the schedule once, verifies
 the title and submits the summary. It reports `submitted` and
 `title_verified: true`. The second waits for `checkpointed` and prints
-the attempt ID. The local delay accepts 1–300 seconds. Status polling
+the attempt ID. The standard delay accepts 1–900 seconds. Status polling
 defaults to 180 seconds and accepts `--timeout` values from 1 to 600.
+
+## Run a 15-minute delay
+
+For a fresh schedule, replace `--delay 12` in the approval command with
+`--delay 900`. Keep the standard 30-minute grant lifetime by leaving out
+`--overnight`. Exit the approving process and run `documents wake` on the
+same running host at or just after the printed due time. Expect
+`elapsed_seconds` of at least 900. Continue with `documents checkpoint`.
+
+For delays over 300 seconds, an early wake exits with code 1 without
+sleeping or claiming the schedule. Both wall time and the monotonic
+clock must show the full interval. Wake requires at least ten minutes
+left on both grants, so start promptly when the schedule is due.
 
 ## Schedule an overnight run with Pilot Runner
 
