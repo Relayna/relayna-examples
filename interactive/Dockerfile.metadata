@@ -1,0 +1,8 @@
+FROM python:3.13-slim
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1
+RUN python -m pip install --no-cache-dir -q fastapi==0.169.1 uvicorn==0.58.0
+COPY metadata_service.py secured_metadata.py ./
+USER 65532:65532
+RUN python -c 'import secured_metadata, uvicorn'
+CMD ["uvicorn", "--factory", "secured_metadata:create_app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

@@ -1,0 +1,45 @@
+{
+  "version": "1.0",
+  "id": "demo.document.summary",
+  "service": "demo-summary",
+  "revision": "3",
+  "description": "Queue an isolated agent to summarize a synthetic document.",
+  "execution": "async",
+  "agent_bearing": true,
+  "side_effects": "read_only",
+  "required_permissions": [
+    "documents:read",
+    "summaries:create"
+  ],
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "document_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "document_id"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "invoke": {
+    "method": "POST",
+    "route": "/v1/tasks?service=demo-summary"
+  }
+}
