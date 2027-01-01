@@ -36,6 +36,7 @@ Fix the input here before building an image or publishing work.
 
 | Where the work runs | Start here | Where to read the answer |
 | --- | --- | --- |
+| A read-only HTTP service on loopback | [Look up a synthetic document](document-metadata.md) | The response contains only the document title. |
 | Deploy’s default SDK service, through Gateway or directly | [Set up a stack](local-stack.md) and [submit a task](task-client.md) | `event.result.echo` holds your input, even if it contains `text`. |
 | Your local Python process, with a lease from Spooltail | [Run a native worker](worker.md) | `result` holds the counts and `history` lists status events. |
 | Standard, interactive and conversational services on Spooltail or RabbitMQ with Redis | [Run portable services](portable-services.md) | Review publishes the submitted text only after approval. |
