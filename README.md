@@ -23,6 +23,14 @@ printf '%s\n' '{"text":"Relayna makes work visible"}' \
 Expect `{"word_count": 4, "character_count": 26}`. The count includes the
 three spaces. This exercises [the handler](worker/text_agent.py) on your host.
 
+## Look up a synthetic document
+
+Run the [read-only metadata API](docs/document-metadata.md) on loopback with
+Python 3.13 and uv. Send `{"document_id":"doc-7"}` to `POST /metadata` and
+expect `{"title":"Lunar garden"}`. This synchronous lookup needs no broker.
+With the methods preview, [register the API and check discovery](docs/document-metadata.md#check-discovery-through-gateway)
+on a disposable local Gateway.
+
 ## Follow a task
 
 | Goal | Run from this checkout | What to verify |
@@ -33,7 +41,7 @@ three spaces. This exercises [the handler](worker/text_agent.py) on your host.
 | [Run portable services on Spooltail or RabbitMQ with Redis](docs/portable-services.md) | [interactive/service.py](interactive/service.py) | Report completes directly, review withholds text until approval, and translation supports edits and Finish. |
 | [Check the image and hand it to Cell](docs/cell.md) | [worker/Dockerfile](worker/Dockerfile) and [worker/CellTask](worker/CellTask) | Check stdout locally, then verify `event.meta.cell.cell_id` on a configured Cell host. |
 
-For the HTTP example, [start the governed stack](docs/local-stack.md#gateway-and-studio)
+For the Gateway task example, [start the governed stack](docs/local-stack.md#gateway-and-studio)
 and wait for Deploy's smoke test to pass. From `relayna-examples/` with the
 guide's loopback ports and sibling Deploy checkout, run once.
 

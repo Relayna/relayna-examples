@@ -31,6 +31,7 @@ theme:
         name: Switch to light mode
 nav:
   - Run the handler: index.md
+  - Look up a document: document-metadata.md
   - Start a local stack: local-stack.md
   - Submit and verify a task: task-client.md
   - Run a native worker: worker.md
