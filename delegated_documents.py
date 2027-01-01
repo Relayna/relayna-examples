@@ -36,8 +36,7 @@ def submit(client, approval, document_id, state):
     return response
 
 
-def read_status(client, grant):
-    event = client.status(grant)["event"]
+def status_report(grant, event):
     report = {"task_id": grant.task_id, "status": event["status"]}
     if event["status"] == "completed":
         meta = event.get("meta")
@@ -47,6 +46,11 @@ def read_status(client, grant):
         ):
             raise ValueError("Missing Cell execution evidence")
         report.update(cell_id=cell["cell_id"], execution_id=cell["execution_id"], result=event["result"])
+    return report
+
+
+def read_status(client, grant):
+    report = status_report(grant, client.status(grant)["event"])
     client.check(grant, stage="deliver")
     return report
 

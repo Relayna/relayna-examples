@@ -33,6 +33,7 @@ nav:
   - Run the handler: index.md
   - Look up a document: document-metadata.md
   - Approve an isolated summary: delegated-documents.md
+  - Verify an unattended summary: unattended-documents.md
   - Recover an approved write: effect-recovery.md
   - Start a local stack: local-stack.md
   - Submit and verify a task: task-client.md
